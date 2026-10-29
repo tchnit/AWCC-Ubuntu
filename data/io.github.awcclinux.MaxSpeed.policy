@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Alienware Control Center for Linux</vendor>
+  <action id="io.github.awcclinux.ControlCenter.max-speed-once">
+    <description>Request the highest SMM fan state once</description>
+    <message>Authentication is required to request high fan speed once</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/awcc-max-speed-helper</annotate>
+  </action>
+</policyconfig>

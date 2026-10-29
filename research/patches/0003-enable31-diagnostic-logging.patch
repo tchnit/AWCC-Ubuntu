@@ -1,0 +1,24 @@
+From: Alienware Control Center for Linux research
+Subject: [OFFLINE ONLY] trace enable31 transport and returned registers
+
+Apply after 0002. Adds one diagnostic for the existing enable31 call only.
+No additional firmware call, modified request, return value or error bypass.
+Loading and testing still require separate explicit operator approval.
+
+--- a/dell-smm-hwmon.c
++++ b/dell-smm-hwmon.c
+@@ -341,6 +341,14 @@
+ 	pr_debug("SMM(0x%.4x 0x%.4x) = 0x%.4x status: %d (took %7lld usecs)\n",
+ 		 eax, ebx, regs->eax & 0xffff, ret, duration);
+ 
++	if (eax == 0x31a3)
++		pr_info("AWCC_ENABLE31_DIAG transport=%s input_eax=0x%08x "
++			"input_ebx=0x%08x output_eax=0x%08x output_ebx=0x%08x "
++			"status=%d unchanged=%d low16_ffff=%d duration_us=%lld\n",
++			ops->smm_dev ? "wmi" : "legacy", eax, ebx,
++			regs->eax, regs->ebx, ret, regs->eax == eax,
++			(regs->eax & 0xffff) == 0xffff, duration);
++
+ 	if (duration > DELL_SMM_MAX_DURATION)
+ 		pr_warn_once("SMM call took %lld usecs!\n", duration);
+ 

@@ -1,0 +1,392 @@
+"""Fixed, separately authorized chassis-logo trial; never a generic HID proxy."""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import select
+import signal
+import stat
+import struct
+import sys
+import time
+
+COMMAND = "test-lid-cyan-3s-violet-fallback"
+CONTROL_OUTPUT_COMMAND = "test-lid-control-output-cyan-3s-violet-fallback"
+SESSION_COMMAND = "test-api4-session-lid-cyan-3s-violet-fallback"
+RGB_COMMAND = "test-api4-front-logo-rgb-2s-violet-fallback"
+STADIUM_COMMAND = "test-api4-stadium-10-19-red-sweep-violet-logo-fallback"
+STADIUM_PALETTE_COMMAND = "test-api4-stadium-10-19-fixed-palette"
+CYAN = (32, 96, 128)
+VIOLET = (96, 64, 128)
+RED = (128, 0, 0)
+GREEN = (0, 128, 0)
+BLUE = (0, 0, 128)
+STADIUM_PALETTE = (
+    (10, RED), (11, (128, 48, 0)), (12, (128, 128, 0)),
+    (13, (64, 128, 0)), (14, GREEN), (15, (0, 128, 128)),
+    (16, BLUE), (17, (64, 0, 128)), (18, (128, 0, 128)),
+    (19, (128, 128, 128)),
+)
+DESCRIPTOR_HASH = "820072bd2329c68c6bb5c3c07272778a63fb8f0c999bcf4cb355e7167eb6c1b1"
+
+
+def packet(rgb, zone=1):
+    if rgb not in (CYAN, VIOLET, RED, GREEN, BLUE, *(rgb for _zone, rgb in STADIUM_PALETTE)):
+        raise ValueError("Only the fixed trial colors are allowed.")
+    if zone not in (1, *range(10, 20)):
+        raise ValueError("Only the reviewed chassis trial zones are allowed.")
+    return bytes((0, 3, 0x27, *rgb, 0, 1, zone)) + bytes(25)
+
+
+def control_packet(kind):
+    if kind not in (1, 3, 4):
+        raise ValueError("Only new, finish/play and remove controls are allowed.")
+    return bytes((0, 3, 0x21, 0, kind, 0xff, 0xff)) + bytes(27)
+
+
+def protected_fd(path, flags, mode=0o600):
+    descriptor = os.open(path, flags | os.O_NOFOLLOW | os.O_CLOEXEC, mode)
+    try:
+        meta = os.fstat(descriptor)
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o077 or meta.st_nlink != 1:
+            raise RuntimeError("Unsafe LED lock file.")
+        return descriptor
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def find_device(sys_root=Path("/sys")):
+    if ((sys_root / "class/dmi/id/product_name").read_text().strip() != "Alienware x17 R1"
+            or (sys_root / "class/dmi/id/bios_version").read_text().strip() != "1.27.0"
+            or os.uname().release != "7.0.0-38-generic"):
+        raise RuntimeError("Machine/BIOS/kernel differs from the reviewed trial.")
+    candidates = []
+    for node in (sys_root / "class/hidraw").iterdir():
+        if not re.fullmatch(r"hidraw[0-9]+", node.name):
+            continue
+        fields = dict(line.split("=", 1) for line in (node / "device/uevent").read_text().splitlines() if "=" in line)
+        if fields.get("HID_ID") == "0003:0000187C:00000550":
+            if "3-4:1.0" not in (node / "device").resolve().parts:
+                raise RuntimeError("Controller is not on the reviewed internal USB interface.")
+            if hashlib.sha256((node / "device/report_descriptor").read_bytes()).hexdigest() != DESCRIPTOR_HASH:
+                raise RuntimeError("Unexpected chassis report descriptor.")
+            candidates.append(node)
+    if len(candidates) != 1:
+        raise RuntimeError("Exactly one reviewed chassis controller is required.")
+    return candidates[0]
+
+
+def reject_competing_handles(device_number, deadline):
+    for process in Path("/proc").iterdir():
+        if not process.name.isdigit() or int(process.name) == os.getpid():
+            continue
+        try:
+            for handle in (process / "fd").iterdir():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("LED competing-handle scan deadline exceeded.")
+                try:
+                    meta = handle.stat()
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISCHR(meta.st_mode) and meta.st_rdev == device_number:
+                    raise RuntimeError(f"Chassis controller already open by PID {process.name}.")
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        # Permission errors fail closed rather than silently skipping a controller.
+
+
+class ChassisPort:
+    def __init__(self):
+        self.fd = None
+        try:
+            node = find_device()
+            expected = tuple(int(value) for value in (node / "dev").read_text().strip().split(":"))
+            self.fd = os.open("/dev/" + node.name, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+            meta = os.fstat(self.fd)
+            if (not stat.S_ISCHR(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o022
+                    or (os.major(meta.st_rdev), os.minor(meta.st_rdev)) != expected):
+                raise RuntimeError("Opened HID node does not match discovered chassis.")
+            info = bytearray(8)
+            fcntl.ioctl(self.fd, 0x80084803, info, True)  # HIDIOCGRAWINFO, cached identity only.
+            if struct.unpack("Ihh", info) != (3, 0x187C, 0x0550) or find_device() != node:
+                raise RuntimeError("Opened controller identity changed.")
+            reject_competing_handles(meta.st_rdev, time.monotonic() + 3)
+        except BaseException:
+            self.close()
+            raise
+
+    def set_color(self, rgb):
+        value = packet(rgb)
+        if os.write(self.fd, value) != len(value):
+            raise RuntimeError("Short HID write; no retry.")
+        response = b""
+        if select.select([self.fd], [], [], .2)[0]:
+            response = os.read(self.fd, 64)
+        return dict(host_write_bytes=34, input_report_hex=response.hex(), color_verified=False)
+
+    def set_color_control_output(self, rgb):
+        return self.send_control_output(packet(rgb))
+
+    def send_control_output(self, report):
+        value = bytearray(report)
+        # HIDIOCSOUTPUT(34): SET_REPORT OUTPUT over USB control endpoint.
+        sent = fcntl.ioctl(self.fd, 0xC022480B, value, True)
+        response = b""
+        if select.select([self.fd], [], [], .2)[0]:
+            response = os.read(self.fd, 64)
+        return dict(host_output_bytes=34, ioctl_return=sent,
+                    input_report_hex=response.hex(), color_verified=False)
+
+    def status(self):
+        value = bytearray(34)
+        returned = fcntl.ioctl(self.fd, 0xC022480A, value, True)  # HIDIOCGINPUT(34)
+        return dict(ioctl_return=returned, status_code=value[2], input_report_hex=value.hex())
+
+    def set_session_color(self, rgb, deadline, zone=1):
+        acknowledgements = []
+        for report in (control_packet(4), control_packet(1), packet(rgb, zone), control_packet(3)):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("LED session deadline exceeded.")
+            acknowledgements.append(self.send_control_output(report))
+        return acknowledgements
+
+    def set_session_colors(self, colors, deadline):
+        reports = [control_packet(4), control_packet(1)]
+        reports.extend(packet(rgb, zone) for zone, rgb in colors)
+        reports.append(control_packet(3))
+        acknowledgements = []
+        for report in reports:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("LED session deadline exceeded.")
+            acknowledgements.append(self.send_control_output(report))
+        return acknowledgements
+
+    def close(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+
+def trial(port, sleep=time.sleep, emit=lambda event: None, set_color=None):
+    if set_color is None:
+        set_color = port.set_color
+    def notify(event):
+        try:
+            emit(event)
+        except OSError:
+            pass  # Lost client/log output must not prevent fallback.
+    result = dict(operation="led-lid-trial", target_candidate=1, color_verified=False,
+                  original_state_restored=False, fallback_sent=False, error="")
+    attempted = False
+    try:
+        notify(dict(event="cyan-attempt", rgb=CYAN))
+        attempted = True
+        result["cyan_ack"] = set_color(CYAN)
+        notify(dict(event="cyan-host-ack", detail=result["cyan_ack"]))
+        sleep(3)
+    except (Exception, KeyboardInterrupt) as exc:
+        result["error"] = str(exc) or type(exc).__name__
+    finally:
+        if attempted:
+            # Do not interrupt the process responsible for attempting fallback.
+            notify(dict(event="violet-fallback-attempt", rgb=VIOLET))
+            try:
+                result["fallback_ack"] = set_color(VIOLET)
+                result["fallback_sent"] = True
+            except (Exception, KeyboardInterrupt) as exc:
+                result["error"] += f" Fallback failed: {exc}"
+    return result
+
+
+def api4_session_trial(port, sleep=time.sleep, emit=lambda event: None, monotonic=time.monotonic):
+    def notify(event):
+        try:
+            emit(event)
+        except OSError:
+            pass
+    result = dict(operation="led-api4-session-trial", target_candidate=1,
+                  color_verified=False, original_state_restored=False,
+                  fallback_sent=False, error="")
+    attempted = False
+    try:
+        result["initial_status"] = port.status()
+        if result["initial_status"]["status_code"] == 34:
+            raise RuntimeError("Controller reports API v4 busy status 34.")
+        notify(dict(event="cyan-session-attempt", rgb=CYAN))
+        attempted = True
+        result["cyan_ack"] = port.set_session_color(CYAN, monotonic() + 3)
+        sleep(3)
+    except (Exception, KeyboardInterrupt) as exc:
+        result["error"] = str(exc) or type(exc).__name__
+    finally:
+        if attempted:
+            notify(dict(event="violet-session-fallback-attempt", rgb=VIOLET))
+            try:
+                result["fallback_ack"] = port.set_session_color(VIOLET, monotonic() + 3)
+                result["fallback_sent"] = True
+            except (Exception, KeyboardInterrupt) as exc:
+                result["error"] += f" Fallback failed: {exc}"
+    return result
+
+
+def api4_rgb_trial(port, sleep=time.sleep, emit=lambda event: None, monotonic=time.monotonic):
+    def notify(event):
+        try:
+            emit(event)
+        except OSError:
+            pass
+    result = dict(operation="led-api4-front-logo-rgb-trial", target_candidate=1,
+                  color_verified=False, original_state_restored=False,
+                  fallback_sent=False, phases=[], error="")
+    attempted = False
+    try:
+        result["initial_status"] = port.status()
+        if result["initial_status"]["status_code"] == 34:
+            raise RuntimeError("Controller reports API v4 busy status 34.")
+        for name, rgb in (("red", RED), ("green", GREEN), ("blue", BLUE)):
+            notify(dict(event=f"{name}-session-attempt", rgb=rgb))
+            attempted = True
+            result["phases"].append(dict(name=name,
+                                          ack=port.set_session_color(rgb, monotonic() + 3)))
+            sleep(2)
+    except (Exception, KeyboardInterrupt, OSError) as exc:
+        result["error"] = str(exc) or type(exc).__name__
+    finally:
+        if attempted:
+            notify(dict(event="violet-session-fallback-attempt", rgb=VIOLET))
+            try:
+                result["fallback_ack"] = port.set_session_color(VIOLET, monotonic() + 3)
+                result["fallback_sent"] = True
+            except (Exception, KeyboardInterrupt) as exc:
+                result["error"] += f" Fallback failed: {exc}"
+    return result
+
+
+def api4_stadium_trial(port, sleep=time.sleep, emit=lambda event: None, monotonic=time.monotonic):
+    def notify(event):
+        try:
+            emit(event)
+        except OSError:
+            pass
+    result = dict(operation="led-api4-stadium-zone-sweep", zones=list(range(10, 20)),
+                  color_verified=False, original_state_restored=False,
+                  fallback_sent=False, phases=[], error="")
+    attempted = False
+    try:
+        result["initial_status"] = port.status()
+        if result["initial_status"]["status_code"] == 34:
+            raise RuntimeError("Controller reports API v4 busy status 34.")
+        for zone in range(10, 20):
+            notify(dict(event="stadium-zone-attempt", zone=zone, rgb=RED))
+            attempted = True
+            result["phases"].append(dict(zone=zone,
+                                          ack=port.set_session_color(RED, monotonic() + 3, zone)))
+            sleep(2)
+    except (Exception, KeyboardInterrupt) as exc:
+        result["error"] = str(exc) or type(exc).__name__
+    finally:
+        if attempted:
+            notify(dict(event="violet-logo-fallback-attempt", zone=1, rgb=VIOLET))
+            try:
+                result["fallback_ack"] = port.set_session_color(VIOLET, monotonic() + 3, 1)
+                result["fallback_sent"] = True
+            except (Exception, KeyboardInterrupt) as exc:
+                result["error"] += f" Fallback failed: {exc}"
+    return result
+
+
+def api4_stadium_palette_trial(port, emit=lambda event: None, monotonic=time.monotonic):
+    result = dict(operation="led-api4-stadium-fixed-palette",
+                  palette=[dict(zone=zone, rgb=rgb) for zone, rgb in STADIUM_PALETTE],
+                  color_verified=False, original_state_restored=False,
+                  palette_sent=False, fallback_sent=False, error="")
+    attempted = False
+    try:
+        result["initial_status"] = port.status()
+        if result["initial_status"]["status_code"] == 34:
+            raise RuntimeError("Controller reports API v4 busy status 34.")
+        try:
+            emit(dict(event="stadium-fixed-palette-attempt", palette=result["palette"]))
+        except OSError:
+            pass
+        attempted = True
+        result["palette_ack"] = port.set_session_colors(STADIUM_PALETTE, monotonic() + 5)
+        result["palette_sent"] = True
+    except (Exception, KeyboardInterrupt) as exc:
+        result["error"] = str(exc) or type(exc).__name__
+        if attempted:
+            try:
+                emit(dict(event="violet-logo-fallback-attempt", zone=1, rgb=VIOLET))
+            except OSError:
+                pass
+            try:
+                result["fallback_ack"] = port.set_session_color(VIOLET, monotonic() + 3, 1)
+                result["fallback_sent"] = True
+            except (Exception, KeyboardInterrupt) as fallback_exc:
+                result["error"] += f" Fallback failed: {fallback_exc}"
+    return result
+
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    if os.geteuid() != 0 or args not in (["check"], [COMMAND], [CONTROL_OUTPUT_COMMAND],
+                                         [SESSION_COMMAND], [RGB_COMMAND], [STADIUM_COMMAND],
+                                         [STADIUM_PALETTE_COMMAND]):
+        return 64
+    lock = None
+    port = None
+    try:
+        lock = protected_fd("/run/awcc-x17r1-led.lock", os.O_CREAT | os.O_RDWR)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deadline = time.monotonic() + 10
+        port = ChassisPort()
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Preflight expired before any LED write.")
+        if args == ["check"]:
+            result = dict(operation="led-preflight", hardware_writes=False, mapping_verified=False)
+        else:
+            def interrupted(_number, _frame):
+                raise RuntimeError("Interrupted; attempting violet fallback.")
+            def emit(event):
+                if event["event"] in ("violet-fallback-attempt", "violet-session-fallback-attempt",
+                                      "violet-logo-fallback-attempt"):
+                    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                        signal.signal(number, signal.SIG_IGN)
+                print(json.dumps(event), flush=True)
+            for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                signal.signal(number, interrupted)
+            if args == [STADIUM_PALETTE_COMMAND]:
+                result = api4_stadium_palette_trial(port, emit=emit)
+                result["transport"] = "api4-control-session"
+            elif args == [STADIUM_COMMAND]:
+                result = api4_stadium_trial(port, emit=emit)
+                result["transport"] = "api4-control-session"
+            elif args == [RGB_COMMAND]:
+                result = api4_rgb_trial(port, emit=emit)
+                result["transport"] = "api4-control-session"
+            elif args == [SESSION_COMMAND]:
+                result = api4_session_trial(port, emit=emit)
+                result["transport"] = "api4-control-session"
+            else:
+                setter = port.set_color_control_output if args == [CONTROL_OUTPUT_COMMAND] else port.set_color
+                result = trial(port, emit=emit, set_color=setter)
+                result["transport"] = "control-output" if args == [CONTROL_OUTPUT_COMMAND] else "interrupt-out"
+        print(json.dumps(result), flush=True)
+        return 1 if result.get("error") else 0
+    except (OSError, RuntimeError) as exc:
+        print(json.dumps(dict(error=str(exc), hardware_state="not verified")), flush=True)
+        return 1
+    finally:
+        if port is not None:
+            port.close()
+        if lock is not None:
+            os.close(lock)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

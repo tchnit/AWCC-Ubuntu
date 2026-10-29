@@ -5,15 +5,32 @@ from contextlib import contextmanager
 import fcntl
 import json
 import os
+import pickle
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 
 from .backend import HardwareBackend
 from .fan_policy import CHANNELS, DRIVER, HARD_SECONDS, HEARTBEAT_SECONDS, FanControlError, valid_raw
 from .profile_recovery import SINGLETON, acquire_singleton
+from .models import SystemSnapshot
+
+
+READ_TIMEOUT = 3
+READ_SCRIPT = """
+import sys, pickle
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+if sys.argv[2] == 'snapshot':
+    from awcc_linux.backend import HardwareBackend
+    sys.stdout.buffer.write(pickle.dumps(HardwareBackend().snapshot()))
+else:
+    sys.stdout.buffer.write(Path(sys.argv[3]).read_bytes())
+"""
 
 
 class NativeFanPort:
@@ -48,8 +65,33 @@ class NativeFanPort:
             yield
 
     @staticmethod
-    def command(*args, timeout=5):
-        return subprocess.run(args, capture_output=True, text=True, check=False, timeout=timeout)
+    def command(*args, timeout=5, text=True):
+        child = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=text, close_fds=True)
+        try:
+            output, errors = child.communicate(timeout=timeout)
+        except BaseException:
+            # Only a disposable reader/CLI is terminated, never the recovery owner.
+            try:
+                child.kill()
+            except OSError:
+                pass
+            finally:
+                def reap():
+                    child.communicate()
+                threading.Thread(target=reap, name="awcc-reader-reap", daemon=True).start()
+            raise
+        return subprocess.CompletedProcess(args, child.returncode, output, errors)
+
+    def _read(self, kind):
+        result = self.command(sys.executable, "-I", "-B", "-c", READ_SCRIPT,
+                              str(Path(__file__).resolve().parent.parent), kind, str(self.profile),
+                              timeout=READ_TIMEOUT, text=False)
+        if result.returncode:
+            raise FanControlError("Không đọc được phần cứng trong reader riêng.")
+        return result.stdout
+
+    def _read_profile(self):
+        return self._read("profile").decode("utf-8").strip()
 
     def ensure_identity(self):
         if Path("/sys/module/alienware_wmi/srcversion").read_text().strip() != DRIVER:
@@ -64,7 +106,13 @@ class NativeFanPort:
 
     def snapshot(self):
         started = time.monotonic()
-        state = self.backend.snapshot()
+        try:
+            # Only the fixed, trusted reader above can supply this private pipe.
+            state = pickle.loads(self._read("snapshot"))
+        except subprocess.TimeoutExpired as exc:
+            raise FanControlError("Snapshot phần cứng mất >3 giây; không dùng để ghi quạt.") from exc
+        if not isinstance(state, SystemSnapshot):
+            raise FanControlError("Reader trả snapshot không hợp lệ.")
         # HardwareBackend timestamps at completion; do not mistake a slow
         # multi-provider read for a fresh, coherent safety sample.
         if time.monotonic() - started > 3:
@@ -153,13 +201,15 @@ class NativeFanPort:
         with self.locked("mutation.lock"):
             if not recovery:
                 self._require_active_lease()
-                if path != self.profile and self.profile.read_text().strip() != "custom":
+                if path != self.profile and self._read_profile() != "custom":
                     raise FanControlError("Chỉ ghi boost trong Custom.")
-            elif path != self.profile and value == 0 and self.profile.read_text().strip() != self.original:
+            elif path != self.profile and value == 0 and self._read_profile() != self.original:
                 raise FanControlError("Không restore boost 0 vào profile chưa xác minh.")
             started = time.monotonic()
             self.audit("write-start", node=path.name, value=value, recovery=recovery)
             try:
+                if not recovery:
+                    self._require_active_lease()
                 path.write_text(str(value) + "\n")
             finally:
                 self.audit("write-finished", node=path.name, value=value, recovery=recovery,
@@ -177,8 +227,14 @@ class NativeFanPort:
             try:
                 result = self.command("/usr/bin/powerprofilesctl", "set", mode, timeout=20)
                 self.audit("ppd-request", mode=mode, returncode=result.returncode, recovery=recovery)
-            except subprocess.TimeoutExpired:
+                if result.returncode != 0 and not recovery:
+                    raise FanControlError(f"PPD từ chối {mode} (exit {result.returncode}); hủy khởi tạo quạt.")
+            except subprocess.TimeoutExpired as exc:
                 self.audit("ppd-timeout", mode=mode, recovery=recovery)
+                if not recovery:
+                    raise FanControlError(f"PPD timeout khi chuyển {mode}; hủy khởi tạo quạt.") from exc
+            # A failed CLI may have committed its D-Bus request. Recovery must
+            # still reconcile actual state; startup must never enter Custom.
         # A successful exit is NOT proof; verify actual PPD + physical profile.
 
     def _verify_pair(self, mode, profile):
@@ -243,8 +299,8 @@ class NativeFanPort:
             except Exception as exc:
                 self.audit("restore-complete", ok=False, error=str(exc))
                 try:
-                    still_custom = self.profile.read_text().strip() == "custom"
-                except OSError:
+                    still_custom = self._read_profile() == "custom"
+                except (OSError, RuntimeError, subprocess.TimeoutExpired):
                     still_custom = False
                 if still_custom:
                     for channel in CHANNELS:

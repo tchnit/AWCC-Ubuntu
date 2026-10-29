@@ -1,0 +1,11 @@
+// Opt-in local authorization; expires 2026-10-28 11:30 Asia/Ho_Chi_Minh.
+// User/session scope, not application-process isolation. Never auto-installed.
+polkit.addRule(function(action, subject) {
+    if (action.id === "io.github.awcclinux.ControlCenter.fan-session" &&
+        action.lookup("program") === "/usr/libexec/awcc-fan-helper" &&
+        subject.user === "merlin" &&
+        subject.local === true && subject.active === true &&
+        Date.now() < 1793161800000) {
+        return polkit.Result.YES;
+    }
+});

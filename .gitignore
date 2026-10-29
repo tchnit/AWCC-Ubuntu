@@ -25,6 +25,10 @@ dist/
 # Local hardware evidence and archived copies; source tests do not need them.
 research/results/
 research/sources/ubuntu-hwe-7.0/linux-hwe-7.0.*
+# Local vendor installers and extracted Windows payloads are multi-gigabyte evidence.
+research/lightfx-windows/
+# Upstream documentation mirror; project-authored analysis lives under docs/.
+research/Doc/
 
 # Kernel build products (retain C sources, patches and Makefiles).
 *.ko

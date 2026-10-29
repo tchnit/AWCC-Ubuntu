@@ -1,0 +1,16 @@
+// Explicit local opt-in; never installed by application installers.
+// User/session scope, not GUI-process isolation. Existing hardware guards apply.
+polkit.addRule(function(action, subject) {
+    if (subject.user !== "merlin" || subject.local !== true || subject.active !== true) {
+        return;
+    }
+    var helpers = {
+        "io.github.awcclinux.ControlCenter.set-profile": "/usr/libexec/awcc-profile-helper",
+        "io.github.awcclinux.ControlCenter.fan-session": "/usr/libexec/awcc-fan-helper",
+        "io.github.awcclinux.ControlCenter.max-speed-once": "/usr/libexec/awcc-max-speed-helper"
+    };
+    if (Object.prototype.hasOwnProperty.call(helpers, action.id) &&
+        action.lookup("program") === helpers[action.id]) {
+        return polkit.Result.YES;
+    }
+});

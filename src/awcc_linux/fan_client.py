@@ -12,7 +12,8 @@ import time
 
 from gi.repository import GLib
 
-from .fan_integrity import FAN_HELPER, fan_deployment_reason
+from .fan_integrity import FAN_HELPER, fan_deployment_reason, fan_experimental_reason
+from .fan_experimental import valid_experimental_raw
 from .fan_policy import ACTIVE_SECONDS, PROTOCOL, valid_raw
 
 
@@ -67,10 +68,18 @@ class FanClient:
         self.closed = False
         self.seq = 0
         self.pending_request = None
+        self.experimental = False
+
+    def set_experimental(self, enabled):
+        if type(enabled) is not bool or self.state.running or self.closed:
+            return False
+        self.experimental = enabled
+        self._publish(message="Thử nghiệm giới hạn; không phải production." if enabled else "Production vẫn cần kiểm chứng riêng.")
+        return True
 
     @property
     def unavailable_reason(self):
-        return fan_deployment_reason()
+        return fan_experimental_reason() if self.experimental else fan_deployment_reason()
 
     @property
     def available(self):
@@ -100,6 +109,9 @@ class FanClient:
         if (self.closed or not self.state.ready or self.state.pending
                 or type(channel) is not int or channel not in (1, 2, 3, 4)
                 or not valid_raw(raw)):
+            return False
+        if self.experimental and not valid_experimental_raw(channel, raw):
+            self._publish(message="Mức raw chưa đạt lấy mẫu hoặc đã lỗi; không gửi lệnh.")
             return False
         if time.monotonic() < self.state.cooldown_until:
             self._publish(message="Chờ ít nhất 2 giây giữa các lần đổi boost.")
@@ -178,9 +190,10 @@ class FanClient:
     def _worker(self):
         final_seen = False
         child = None
+        experimental = self.experimental
         try:
             child = subprocess.Popen(
-                ["pkexec", str(FAN_HELPER), "session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                ["pkexec", str(FAN_HELPER), "experimental-session" if experimental else "session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, bufsize=0,
             )
             buffer = b""
@@ -218,7 +231,12 @@ class FanClient:
                     while b"\n" in buffer:
                         line, buffer = buffer.split(b"\n", 1)
                         event = parse_event(line)
+                        if experimental and event["event"] in {"ready", "status", "applied"}:
+                            if any(not valid_experimental_raw(i, event["levels"][str(i)]) for i in range(1, 5)):
+                                raise ValueError("Helper trả mức ngoài allow-list thử nghiệm.")
                         if event["event"] == "starting" and not self.stop_requested.is_set():
+                            if experimental and event.get("mode") != "experimental-limited":
+                                raise ValueError("Helper không xác nhận đúng chế độ thử nghiệm.")
                             child.stdin.write(b'{"op":"start"}\n')
                             child.stdin.flush()
                             started = True

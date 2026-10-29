@@ -9,12 +9,16 @@ from typing import Callable, Iterable
 
 from .discovery import ALIENWARE_PLATFORM_PROFILE_PROVIDERS, find_platform_profile
 from .profile_policy import profile_block_reason
-from .profile_recovery import PLATFORM_TO_DAEMON, SINGLETON, acquire_singleton, daemon_profile, restore_daemon
+from .profile_recovery import (
+    PLATFORM_TO_DAEMON, DAEMON_TO_PLATFORM, SINGLETON, acquire_singleton,
+    daemon_profile, restore_daemon, verify_routes, PROFILE_SET_TIMEOUT,
+)
 
 
 SAFE_PROFILES = frozenset(
     {"low-power", "quiet", "balanced", "balanced-performance", "performance", "custom"}
 )
+HELPER_BASELINES = frozenset({"quiet", "balanced-performance", "custom"})
 
 
 class ProfileControlError(RuntimeError):
@@ -113,27 +117,26 @@ class ProfileController:
         self,
         requested: str,
         verification_delays: Iterable[float] = (0.0, 0.75, 2.0),
+        *, via_ppd: bool = False,
     ) -> ProfileChangeResult:
-        if self.lock_path is None:
+        def transaction():
+            if via_ppd:
+                return self._set_power_profile_locked(requested)
             return self._set_profile_locked(requested, verification_delays)
+        if self.lock_path is None:
+            return transaction()
         try:
             fd = acquire_singleton(self.lock_path)
         except (OSError, RuntimeError) as exc:
             raise ProfileControlError(f"Không lấy được lock profile/fan: {exc}") from exc
         try:
-            return self._set_profile_locked(requested, verification_delays)
+            return transaction()
         finally:
             os.close(fd)
 
-    def _set_profile_locked(
-        self, requested: str, verification_delays: Iterable[float],
-    ) -> ProfileChangeResult:
+    def _validate_target(self, requested: str, *, via_ppd=False) -> Path:
         if requested not in SAFE_PROFILES:
             raise ProfileControlError(f"Profile không nằm trong allow-list: {requested!r}")
-        delays = tuple(verification_delays)
-        if not delays or any(delay < 0 for delay in delays):
-            raise ProfileControlError("Cửa sổ xác minh không hợp lệ.")
-
         root = self._profile_root()
         provider = _read(root / "name")
         if provider not in {"alienware-wmi", "alienware_wmi"}:
@@ -148,11 +151,100 @@ class ProfileController:
             _read_optional(dmi / "product_name"),
             _read_optional(dmi / "bios_version"),
             requested,
+            verified_ppd_route=via_ppd,
         )
         if blocked is not None:
             raise ProfileControlError(blocked)
 
         self._assert_no_controller()
+        return root
+
+    def _set_power_profile_locked(self, requested: str) -> ProfileChangeResult:
+        if requested not in PLATFORM_TO_DAEMON or self.daemon_runner is None:
+            raise ProfileControlError("Mode không thuộc power-profiles-daemon.")
+        root = self._validate_target(requested, via_ppd=True)
+        profile_path = root / "profile"
+        reader = lambda: _read_optional(profile_path)
+        previous = _read(profile_path)
+        previous_daemon = None
+        attempted = False
+        observed = []
+        try:
+            previous_daemon = daemon_profile(self.daemon_runner)
+            if previous != DAEMON_TO_PLATFORM[previous_daemon]:
+                dmi = self.sys_root / "class/dmi/id"
+                if previous not in HELPER_BASELINES or profile_block_reason(
+                    _read_optional(dmi / "product_name"), _read_optional(dmi / "bios_version"), previous,
+                ):
+                    raise ProfileControlError("PPD/platform không đồng nhất và chưa có đường khôi phục đã xác minh.")
+
+            def guarded_run(args, **kwargs):
+                self._assert_no_controller()
+                return self.daemon_runner(args, **kwargs)
+
+            def guarded_reader():
+                self._assert_no_controller()
+                value = reader()
+                observed.append(value)
+                return value
+
+            target = PLATFORM_TO_DAEMON[requested]
+            attempted = True
+            if target == previous_daemon and previous in HELPER_BASELINES and requested != "balanced":
+                bridge, _ = restore_daemon("balanced", "balanced", guarded_reader, guarded_run, self.sleeper)
+                if not bridge:
+                    raise ProfileControlError("Không xác minh được bước Balanced trước khi áp dụng lại mode chuẩn.")
+            timed_out = False
+            try:
+                changed = guarded_run(["powerprofilesctl", "set", target],
+                                      capture_output=True, text=True, timeout=PROFILE_SET_TIMEOUT, check=False)
+                if changed.returncode:
+                    raise ProfileControlError(changed.stderr.strip() or "PPD từ chối đổi profile.")
+            except subprocess.TimeoutExpired:
+                # A CLI timeout does not establish whether the D-Bus write completed.
+                # shortcut: read-back is not a D-Bus completion barrier; use completion-aware transport if late commits are observed.
+                timed_out = True
+            observed.clear()
+            stable, _ = verify_routes(target, requested, guarded_reader, guarded_run, self.sleeper)
+            if not stable and not timed_out and requested == "balanced" and previous in HELPER_BASELINES and daemon_profile(guarded_run) == target:
+                # Reuse the controller inside this transaction; never reacquire its lock.
+                applied = self._set_profile_locked("balanced", (0, .75, 2)).persistent
+                observed.clear()
+                stable, _ = verify_routes(target, requested, guarded_reader, guarded_run, self.sleeper)
+                stable = stable and applied
+            if not stable:
+                if timed_out:
+                    raise ProfileControlError("Lệnh PPD quá 60 giây và chưa xác minh được profile đích qua đủ bốn mẫu.")
+                raise ProfileControlError("PPD và Alienware profile không giữ cùng giá trị trong đủ bốn mẫu.")
+            return ProfileChangeResult(requested, previous, tuple(observed))
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            error = str(exc)
+        restored = False
+        if attempted:
+            try:
+                if previous in HELPER_BASELINES:
+                    if daemon_profile(self.daemon_runner) != previous_daemon:
+                        cpu_restored, _ = restore_daemon(previous_daemon, DAEMON_TO_PLATFORM[previous_daemon],
+                                                         reader, self.daemon_runner, self.sleeper)
+                        if not cpu_restored:
+                            raise ProfileControlError("Không xác minh được phục hồi CPU power policy ban đầu.")
+                    restored = self._set_profile_locked(previous, (0, .75, 2)).persistent
+                    stable, _ = verify_routes(previous_daemon, previous, reader, self.daemon_runner, self.sleeper)
+                    restored = restored and stable
+                else:
+                    restored, _ = restore_daemon(previous_daemon, previous, reader, self.daemon_runner, self.sleeper)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                error += f" Khôi phục thất bại: {exc}."
+        return ProfileChangeResult(requested, previous, tuple(observed), restored, reader(), error)
+
+    def _set_profile_locked(
+        self, requested: str, verification_delays: Iterable[float],
+    ) -> ProfileChangeResult:
+        delays = tuple(verification_delays)
+        if not delays or any(delay < 0 for delay in delays):
+            raise ProfileControlError("Cửa sổ xác minh không hợp lệ.")
+        root = self._validate_target(requested)
+        dmi = self.sys_root / "class/dmi/id"
         if requested == "custom":
             self._validate_custom()
 

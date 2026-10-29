@@ -1,0 +1,285 @@
+from pathlib import Path
+import signal
+import stat
+import struct
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from awcc_linux import led_helper as helper
+
+
+class LedHelperTests(unittest.TestCase):
+    def test_opened_node_wrong_identity_or_competitor_closes_without_write(self):
+        with tempfile.TemporaryDirectory() as folder:
+            node = Path(folder)/"hidraw2"
+            node.mkdir()
+            (node/"dev").write_text("240:2")
+            meta = SimpleNamespace(st_mode=stat.S_IFCHR|0o600, st_uid=0,
+                                   st_rdev=helper.os.makedev(240,2))
+            for raw_identity, competitor in (((3,0x0d62,0x1234),False), ((3,0x187c,0x0550),True)):
+                def info(fd, request, data, mutate):
+                    data[:] = struct.pack("Ihh",*raw_identity)
+                with patch.object(helper,"find_device",return_value=node), patch.object(helper.os,"open",return_value=123), patch.object(helper.os,"fstat",return_value=meta), patch.object(helper.os,"close") as close, patch.object(helper.fcntl,"ioctl",side_effect=info), patch.object(helper,"reject_competing_handles",side_effect=RuntimeError("busy") if competitor else None), patch.object(helper.os,"write") as write:
+                    with self.assertRaises(RuntimeError):
+                        helper.ChassisPort()
+                    close.assert_called_once_with(123)
+                    write.assert_not_called()
+
+    def test_busy_lock_prevents_device_open(self):
+        with patch.object(helper.os,"geteuid",return_value=0), patch.object(helper,"protected_fd",return_value=123), patch.object(helper.os,"close"), patch.object(helper.fcntl,"flock",side_effect=BlockingIOError("busy")), patch.object(helper,"ChassisPort") as port, patch("builtins.print"):
+            self.assertEqual(helper.main([helper.COMMAND]),1)
+            port.assert_not_called()
+
+    def test_trial_exact_two_colors_and_no_claim_of_restoration(self):
+        port, sleep = Mock(), Mock()
+        port.set_color.return_value = {"host_write_bytes":34}
+        result = helper.trial(port, sleep)
+        self.assertEqual([c.args[0] for c in port.set_color.call_args_list], [helper.CYAN, helper.VIOLET])
+        sleep.assert_called_once_with(3)
+        self.assertTrue(result["fallback_sent"])
+        self.assertFalse(result["original_state_restored"])
+        self.assertFalse(result["color_verified"])
+
+    def test_control_output_trial_uses_only_fixed_colors_and_fallback(self):
+        port, sleep = Mock(), Mock()
+        port.set_color_control_output.return_value = {"host_output_bytes":34}
+        result = helper.trial(port, sleep, set_color=port.set_color_control_output)
+        self.assertEqual([c.args[0] for c in port.set_color_control_output.call_args_list],
+                         [helper.CYAN, helper.VIOLET])
+        port.set_color.assert_not_called()
+        sleep.assert_called_once_with(3)
+        self.assertTrue(result["fallback_sent"])
+        self.assertFalse(result["color_verified"])
+
+    def test_control_output_uses_exact_set_report_once(self):
+        port = object.__new__(helper.ChassisPort)
+        port.fd = 123
+        with patch.object(helper.fcntl,"ioctl",return_value=34) as ioctl, patch.object(helper.select,"select",return_value=([],[],[])), patch.object(helper.os,"write") as write:
+            result = port.set_color_control_output(helper.CYAN)
+            ioctl.assert_called_once_with(123,0xC022480B,bytearray(helper.packet(helper.CYAN)),True)
+            write.assert_not_called()
+            self.assertEqual(result["host_output_bytes"],34)
+            self.assertFalse(result["color_verified"])
+        with self.assertRaises(ValueError):
+            port.set_color_control_output((255,0,0))
+
+    def test_api4_session_uses_status_and_exact_upstream_sequence_twice(self):
+        port, sleep = Mock(), Mock()
+        port.status.return_value = {"status_code": 33}
+        port.set_session_color.return_value = [{"host_output_bytes": 34}] * 4
+        result = helper.api4_session_trial(port, sleep, monotonic=Mock(side_effect=[1, 2]))
+        port.status.assert_called_once_with()
+        self.assertEqual([call.args[0] for call in port.set_session_color.call_args_list],
+                         [helper.CYAN, helper.VIOLET])
+        self.assertEqual([call.args[1] for call in port.set_session_color.call_args_list], [4, 5])
+        sleep.assert_called_once_with(3)
+        self.assertTrue(result["fallback_sent"])
+        self.assertFalse(result["color_verified"])
+        self.assertFalse(result["original_state_restored"])
+
+    def test_api4_packets_status_and_deadline_are_bounded(self):
+        self.assertEqual(helper.control_packet(4)[:7], bytes((0,3,0x21,0,4,0xff,0xff)))
+        self.assertEqual(helper.control_packet(1)[:7], bytes((0,3,0x21,0,1,0xff,0xff)))
+        self.assertEqual(helper.control_packet(3)[:7], bytes((0,3,0x21,0,3,0xff,0xff)))
+        with self.assertRaises(ValueError):
+            helper.control_packet(2)
+        port = object.__new__(helper.ChassisPort)
+        port.fd = 123
+        def status(fd, request, value, mutate):
+            self.assertEqual(request, 0xC022480A)
+            value[2] = 33
+            return 34
+        with patch.object(helper.fcntl, "ioctl", side_effect=status):
+            self.assertEqual(port.status()["status_code"], 33)
+        with patch.object(port, "send_control_output") as send, patch.object(helper.time, "monotonic", return_value=5):
+            with self.assertRaisesRegex(RuntimeError, "deadline"):
+                port.set_session_color(helper.CYAN, 5)
+            send.assert_not_called()
+        with patch.object(port, "send_control_output", return_value={}) as send, patch.object(helper.time, "monotonic", return_value=1):
+            port.set_session_color(helper.CYAN, 2)
+            self.assertEqual([call.args[0] for call in send.call_args_list], [
+                helper.control_packet(4), helper.control_packet(1),
+                helper.packet(helper.CYAN), helper.control_packet(3)])
+
+    def test_api4_busy_status_never_writes_and_failure_still_falls_back(self):
+        port = Mock()
+        port.status.return_value = {"status_code": 34}
+        result = helper.api4_session_trial(port)
+        self.assertIn("busy", result["error"])
+        port.set_session_color.assert_not_called()
+        port.status.return_value = {"status_code": 33}
+        port.set_session_color.side_effect = [OSError("cyan failed"), []]
+        result = helper.api4_session_trial(port, Mock(), monotonic=Mock(side_effect=[1, 2]))
+        self.assertTrue(result["fallback_sent"])
+        self.assertEqual(port.set_session_color.call_count, 2)
+
+    def test_api4_rgb_trial_is_fixed_order_and_always_finishes_with_violet(self):
+        port, sleep = Mock(), Mock()
+        port.status.return_value = {"status_code": 33}
+        port.set_session_color.return_value = [{"host_output_bytes": 34}] * 4
+        result = helper.api4_rgb_trial(port, sleep, monotonic=Mock(side_effect=[1, 2, 3, 4]))
+        self.assertEqual([call.args[0] for call in port.set_session_color.call_args_list],
+                         [helper.RED, helper.GREEN, helper.BLUE, helper.VIOLET])
+        self.assertEqual(sleep.call_args_list, [unittest.mock.call(2)] * 3)
+        self.assertEqual([phase["name"] for phase in result["phases"]],
+                         ["red", "green", "blue"])
+        self.assertTrue(result["fallback_sent"])
+        self.assertFalse(result["color_verified"])
+
+    def test_api4_rgb_failure_stops_next_color_but_preserves_fallback(self):
+        port = Mock()
+        port.status.return_value = {"status_code": 33}
+        port.set_session_color.side_effect = [[], OSError("green failed"), []]
+        result = helper.api4_rgb_trial(port, Mock(), monotonic=Mock(side_effect=[1, 2, 3]))
+        self.assertEqual([call.args[0] for call in port.set_session_color.call_args_list],
+                         [helper.RED, helper.GREEN, helper.VIOLET])
+        self.assertTrue(result["fallback_sent"])
+        self.assertIn("green failed", result["error"])
+
+    def test_api4_stadium_sweep_is_exactly_zones_10_through_19_then_logo_fallback(self):
+        port, sleep = Mock(), Mock()
+        port.status.return_value = {"status_code": 33}
+        port.set_session_color.return_value = [{"host_output_bytes": 34}] * 4
+        result = helper.api4_stadium_trial(
+            port, sleep, monotonic=Mock(side_effect=range(1, 12)))
+        self.assertEqual(
+            [(call.args[0], call.args[2]) for call in port.set_session_color.call_args_list],
+            [(helper.RED, zone) for zone in range(10, 20)] + [(helper.VIOLET, 1)])
+        self.assertEqual(sleep.call_args_list, [unittest.mock.call(2)] * 10)
+        self.assertEqual([phase["zone"] for phase in result["phases"]], list(range(10, 20)))
+        self.assertTrue(result["fallback_sent"])
+
+    def test_packet_rejects_unreviewed_zone(self):
+        self.assertEqual(helper.packet(helper.RED, 10)[8], 10)
+        self.assertEqual(helper.packet(helper.RED, 19)[8], 19)
+        for zone in (0, 2, 9, 20, 255):
+            with self.assertRaises(ValueError):
+                helper.packet(helper.RED, zone)
+
+    def test_stadium_palette_is_fixed_and_sent_in_one_session(self):
+        port = Mock()
+        port.status.return_value = {"status_code": 33}
+        port.set_session_colors.return_value = [{}] * 13
+        result = helper.api4_stadium_palette_trial(port, monotonic=Mock(return_value=1))
+        port.set_session_colors.assert_called_once_with(helper.STADIUM_PALETTE, 6)
+        port.set_session_color.assert_not_called()
+        self.assertTrue(result["palette_sent"])
+        self.assertFalse(result["fallback_sent"])
+        self.assertEqual([item[0] for item in helper.STADIUM_PALETTE], list(range(10, 20)))
+        self.assertEqual(len(set(item[1] for item in helper.STADIUM_PALETTE)), 10)
+
+    def test_stadium_palette_failure_uses_logo_fallback(self):
+        port = Mock()
+        port.status.return_value = {"status_code": 33}
+        port.set_session_colors.side_effect = OSError("palette failed")
+        port.set_session_color.return_value = []
+        result = helper.api4_stadium_palette_trial(
+            port, monotonic=Mock(side_effect=[1, 2]))
+        port.set_session_color.assert_called_once_with(helper.VIOLET, 5, 1)
+        self.assertFalse(result["palette_sent"])
+        self.assertTrue(result["fallback_sent"])
+        self.assertIn("palette failed", result["error"])
+
+    def test_multi_color_session_has_one_lifecycle_and_ten_color_packets(self):
+        port = object.__new__(helper.ChassisPort)
+        port.fd = 123
+        with patch.object(port, "send_control_output", return_value={}) as send, patch.object(helper.time, "monotonic", return_value=1):
+            port.set_session_colors(helper.STADIUM_PALETTE, 2)
+        self.assertEqual([call.args[0] for call in send.call_args_list],
+                         [helper.control_packet(4), helper.control_packet(1)] +
+                         [helper.packet(rgb, zone) for zone, rgb in helper.STADIUM_PALETTE] +
+                         [helper.control_packet(3)])
+
+    def test_control_output_command_dispatch_preserves_preflight(self):
+        with patch.object(helper.os,"geteuid",return_value=0), patch.object(helper,"protected_fd",return_value=123), patch.object(helper.os,"close"), patch.object(helper.fcntl,"flock"), patch.object(helper,"ChassisPort") as cls, patch.object(helper,"trial",return_value={"error":""}) as trial, patch.object(helper.signal,"signal"), patch("builtins.print"):
+            self.assertEqual(helper.main([helper.CONTROL_OUTPUT_COMMAND]),0)
+            self.assertEqual(trial.call_args.kwargs["set_color"],cls.return_value.set_color_control_output)
+            cls.return_value.set_color.assert_not_called()
+            self.assertEqual(helper.main(["check"]),0)
+            self.assertEqual(trial.call_count,1)
+
+    def test_api4_command_dispatches_only_fixed_session_trial(self):
+        result = {"error": ""}
+        with patch.object(helper.os,"geteuid",return_value=0), patch.object(helper,"protected_fd",return_value=123), patch.object(helper.os,"close"), patch.object(helper.fcntl,"flock"), patch.object(helper,"ChassisPort"), patch.object(helper,"api4_session_trial",return_value=result) as trial, patch.object(helper.signal,"signal"), patch("builtins.print"):
+            self.assertEqual(helper.main([helper.SESSION_COMMAND]), 0)
+            trial.assert_called_once()
+            self.assertEqual(result["transport"], "api4-control-session")
+
+    def test_stadium_command_dispatches_only_fixed_sweep(self):
+        result = {"error": ""}
+        with patch.object(helper.os,"geteuid",return_value=0), patch.object(helper,"protected_fd",return_value=123), patch.object(helper.os,"close"), patch.object(helper.fcntl,"flock"), patch.object(helper,"ChassisPort"), patch.object(helper,"api4_stadium_trial",return_value=result) as trial, patch.object(helper.signal,"signal"), patch("builtins.print"):
+            self.assertEqual(helper.main([helper.STADIUM_COMMAND]), 0)
+            trial.assert_called_once()
+            self.assertEqual(result["transport"], "api4-control-session")
+
+    def test_palette_command_dispatches_only_fixed_palette(self):
+        result = {"error": ""}
+        with patch.object(helper.os,"geteuid",return_value=0), patch.object(helper,"protected_fd",return_value=123), patch.object(helper.os,"close"), patch.object(helper.fcntl,"flock"), patch.object(helper,"ChassisPort"), patch.object(helper,"api4_stadium_palette_trial",return_value=result) as trial, patch.object(helper.signal,"signal"), patch("builtins.print"):
+            self.assertEqual(helper.main([helper.STADIUM_PALETTE_COMMAND]), 0)
+            trial.assert_called_once()
+            self.assertEqual(result["transport"], "api4-control-session")
+
+    def test_initial_failure_interrupt_and_broken_log_still_attempt_fallback(self):
+        for failure in (OSError("write failed"), KeyboardInterrupt()):
+            port = Mock()
+            port.set_color.side_effect = [failure, {}]
+            result = helper.trial(port, Mock(), Mock(side_effect=BrokenPipeError()))
+            self.assertTrue(result["fallback_sent"])
+            self.assertEqual(port.set_color.call_count, 2)
+        port = Mock()
+        result = helper.trial(port, Mock(side_effect=RuntimeError("signal")))
+        self.assertTrue(result["fallback_sent"])
+
+    def test_fallback_failure_is_reported_not_retried(self):
+        port = Mock()
+        port.set_color.side_effect = [{}, OSError("disconnected")]
+        result = helper.trial(port, Mock())
+        self.assertFalse(result["fallback_sent"])
+        self.assertIn("Fallback failed", result["error"])
+        self.assertEqual(port.set_color.call_count, 2)
+
+    def test_invalid_command_and_nonroot_never_open_hardware(self):
+        with patch.object(helper, "ChassisPort") as port, patch.object(helper.os, "geteuid", return_value=0):
+            for args in ([], ["session"], ["raw"], [helper.COMMAND,"extra"],
+                         [helper.CONTROL_OUTPUT_COMMAND,"extra"], [helper.SESSION_COMMAND,"extra"],
+                         [helper.RGB_COMMAND,"extra"], [helper.STADIUM_COMMAND,"extra"],
+                         [helper.STADIUM_PALETTE_COMMAND,"extra"]):
+                self.assertEqual(helper.main(args), 64)
+            port.assert_not_called()
+        with patch.object(helper.os, "geteuid", return_value=1000), patch.object(helper, "ChassisPort") as port:
+            self.assertEqual(helper.main([helper.COMMAND]), 64)
+            port.assert_not_called()
+
+    def test_check_does_not_write_and_expired_preflight_aborts(self):
+        with patch.object(helper.os, "geteuid", return_value=0), patch.object(helper,"protected_fd",return_value=123), patch.object(helper.os,"close"), patch.object(helper.fcntl,"flock"), patch.object(helper,"ChassisPort") as cls, patch("builtins.print"):
+            self.assertEqual(helper.main(["check"]), 0)
+            cls.return_value.set_color.assert_not_called()
+            with patch.object(helper.time,"monotonic",side_effect=[0,11]):
+                self.assertEqual(helper.main([helper.COMMAND]),1)
+            cls.return_value.set_color.assert_not_called()
+
+    def test_exact_packet_and_no_arbitrary_colors(self):
+        for color in (helper.CYAN, helper.VIOLET):
+            value = helper.packet(color)
+            self.assertEqual(value[:3], bytes((0,3,0x27)))
+            self.assertEqual(value[6:9], bytes((0,1,1)))
+            self.assertEqual(value[9:], bytes(25))
+        with self.assertRaises(ValueError):
+            helper.packet((255,0,0))
+
+    def test_write_short_does_not_retry(self):
+        port = object.__new__(helper.ChassisPort)
+        port.fd = 123
+        with patch.object(helper.os,"write",return_value=10) as write:
+            with self.assertRaises(RuntimeError):
+                port.set_color(helper.CYAN)
+            write.assert_called_once()
+
+    def test_protected_lock_rejects_symlinks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"lock"
+            path.symlink_to(Path(folder)/"other")
+            with self.assertRaises(OSError):
+                helper.protected_fd(path, helper.os.O_CREAT|helper.os.O_RDWR)

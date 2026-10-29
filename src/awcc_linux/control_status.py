@@ -25,7 +25,7 @@ def control_status(
 ) -> ControlStatus:
     if busy:
         return ControlStatus(
-            "busy", "Đang xử lý", "Đợi yêu cầu chuyển profile hiện tại hoàn tất.", False, selected
+            "busy", "Đang chuyển profile", "Máy có thể khựng khi đổi profile. Đợi xác minh hoặc phục hồi hoàn tất; không gửi thêm lệnh.", False, selected
         )
     if selected:
         return ControlStatus(
@@ -38,7 +38,7 @@ def control_status(
     if not available:
         return ControlStatus(
             "unavailable", "Chưa sẵn sàng",
-            "Không có power-profiles-daemon hoặc privileged helper hợp lệ.", False,
+            detail or "Không có power-profiles-daemon hoặc privileged helper hợp lệ.", False,
         )
     if preview:
         return ControlStatus(

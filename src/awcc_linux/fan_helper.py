@@ -8,7 +8,8 @@ import signal
 import sys
 import time
 
-from .fan_integrity import fan_candidate_reason, fan_deployment_reason
+from .fan_integrity import fan_candidate_reason, fan_deployment_reason, fan_experimental_reason
+from .fan_experimental import valid_experimental_raw
 from .fan_policy import FanControlError, PROTOCOL, valid_raw
 from .fan_session import FanSession
 
@@ -44,7 +45,7 @@ def reply(event, **data):
     print(json.dumps({"protocol": PROTOCOL, "event": event, **data}), flush=True)
 
 
-def serve(session, input_fd=0):
+def serve(session, input_fd=0, *, experimental=False):
     # Explicit post-auth handshake: opening/closing a window or cancelling an
     # authentication dialog must never implicitly arm a hardware writer.
     handshake_deadline = time.monotonic() + 10
@@ -98,6 +99,8 @@ def serve(session, input_fd=0):
             elif command["op"] == "set":
                 if command["seq"] <= last_seq:
                     raise FanControlError("Command replay/out-of-order.")
+                if experimental and not valid_experimental_raw(command["channel"], command["raw"]):
+                    raise FanControlError("Mức raw chưa đạt lấy mẫu hoặc đã lỗi; không cho thử nghiệm.")
                 last_seq = command["seq"]
                 session.set_boost(command["channel"], command["raw"])
                 reply("applied", seq=last_seq, channel=command["channel"], raw=command["raw"], levels=session.levels)
@@ -108,11 +111,13 @@ def serve(session, input_fd=0):
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
-    if args not in (["session"], ["validation-session"]) or os.geteuid() != 0:
-        reply("error", message="Cần EUID 0 và đúng lệnh session/validation-session.")
+    if args not in (["session"], ["validation-session"], ["experimental-session"]) or os.geteuid() != 0:
+        reply("error", message="Cần EUID 0 và đúng lệnh session/validation-session/experimental-session.")
         return 64
     # Validation is an explicit PolicyKit-authenticated candidate run, never a UI fallback.
-    reason = fan_deployment_reason() if args == ["session"] else fan_candidate_reason()
+    experimental = args == ["experimental-session"]
+    reason = (fan_deployment_reason() if args == ["session"] else
+              fan_experimental_reason() if experimental else fan_candidate_reason())
     if reason:
         reply("error", message=reason)
         return 77
@@ -132,8 +137,9 @@ def main(argv=None):
         fd = acquire_singleton()
         port = NativeFanPort()
         session = FanSession(port)
-        reply("starting", audit=str(port.directory / "audit.jsonl"))
-        serve(session)
+        reply("starting", audit=str(port.directory / "audit.jsonl"),
+              mode="experimental-limited" if experimental else args[0])
+        serve(session, experimental=experimental)
     except (Exception, KeyboardInterrupt) as exc:
         error = str(exc)
     finally:

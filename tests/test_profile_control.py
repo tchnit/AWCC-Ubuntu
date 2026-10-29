@@ -6,7 +6,7 @@ import socket
 import unittest
 import threading
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from awcc_linux import fan_hardware, profile_control as control
 from awcc_linux.profile_recovery import acquire_singleton, restore_daemon
 
@@ -221,6 +221,75 @@ class ProfileControllerTests(unittest.TestCase):
             import os
             os.close(fd)
 
+    def test_ppd_write_refuses_live_fan_or_profile_lock_before_any_command(self):
+        lock = self.root / "shared.lock"
+        fd = acquire_singleton(lock)
+        command = Mock()
+        try:
+            with self.assertRaises(ProfileControlError):
+                ProfileController(self.root, lock_path=lock, daemon_runner=command).set_profile("performance", via_ppd=True)
+            command.assert_not_called()
+        finally:
+            import os
+            os.close(fd)
+
+    def test_ppd_lock_covers_write_verification_and_rollback(self):
+        lock = self.root / "shared.lock"
+        recovering, release = threading.Event(), threading.Event()
+        active, reads = "balanced", 0
+        def command(args, **kwargs):
+            nonlocal active, reads
+            with self.assertRaises(BlockingIOError):
+                acquire_singleton(lock)
+            if args[1] == "set":
+                if args[-1] == "balanced":
+                    recovering.set()
+                    if not release.wait(2):
+                        raise RuntimeError("test release timeout")
+                active = args[-1]
+                self.profile.write_text(active)
+            else:
+                reads += 1
+                if reads == 3:
+                    raise RuntimeError("simulated verification failure")
+            return subprocess.CompletedProcess(args, 0, active, "")
+        results = []
+        controller = ProfileController(self.root, sleeper=lambda _: None, daemon_runner=command, lock_path=lock)
+        worker = threading.Thread(target=lambda: results.append(controller.set_profile("performance", via_ppd=True)))
+        worker.start()
+        try:
+            self.assertTrue(recovering.wait(2))
+            with self.assertRaises(BlockingIOError):
+                acquire_singleton(lock)
+        finally:
+            release.set()
+            worker.join(3)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(results[0].restored)
+        self.assertEqual(results[0].final, "balanced")
+        import os
+        os.close(acquire_singleton(lock))
+
+    def test_controller_appearing_during_ppd_verification_triggers_rollback(self):
+        active = "balanced"
+        competing = False
+        def command(args, **kwargs):
+            nonlocal active, competing
+            if args[1] == "set":
+                active = args[-1]
+                self.profile.write_text(active)
+                competing = True
+            return subprocess.CompletedProcess(args, 0, active, "")
+        def controllers():
+            if competing:
+                raise ProfileControlError("competing controller appeared")
+        controller = ProfileController(self.root, sleeper=lambda _: None, daemon_runner=command)
+        with patch.object(controller, "_assert_no_controller", side_effect=controllers):
+            result = controller.set_profile("performance", via_ppd=True)
+        self.assertFalse(result.persistent)
+        self.assertTrue(result.restored)
+        self.assertEqual(result.final, "balanced")
+
     def test_profile_lock_covers_verification_and_recovery(self) -> None:
         lock = self.root / "shared.lock"
         checking = threading.Event()
@@ -253,10 +322,45 @@ class ProfileControllerTests(unittest.TestCase):
         path.parent.mkdir(parents=True)
         with socket.socket(socket.AF_UNIX) as controller:
             controller.bind(str(path))
-            for requested in ("quiet", "balanced-performance"):
+            for requested in ("quiet", "balanced-performance", "performance"):
                 with self.subTest(requested=requested), self.assertRaises(ProfileControlError):
-                    ProfileController(self.root, runtime_root=self.root).set_profile(requested, (0,))
+                    ProfileController(self.root, runtime_root=self.root, daemon_runner=Mock()).set_profile(
+                        requested, (0,), via_ppd=requested == "performance")
                 self.assertEqual(self.profile.read_text().strip(), "balanced")
+
+    def test_timeout_reconciliation_keeps_lock_until_final_readback(self) -> None:
+        lock = self.root / "shared.lock"
+        checking, release = threading.Event(), threading.Event()
+        results = []
+        active = "balanced"
+        def command(args, **kwargs):
+            nonlocal active
+            if args[1] == "set":
+                active = "performance"
+                self.profile.write_text(active)
+                raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+            if active == "performance" and not checking.is_set():
+                checking.set()
+                if not release.wait(2):
+                    raise RuntimeError("test readback was not released")
+            return subprocess.CompletedProcess(args, 0, active, "")
+        controller = ProfileController(self.root, sleeper=lambda _: None,
+                                       daemon_runner=command, lock_path=lock)
+        worker = threading.Thread(target=lambda: results.append(controller.set_profile("performance", via_ppd=True)))
+        worker.start()
+        try:
+            self.assertTrue(checking.wait(2))
+            with self.assertRaises(ProfileControlError):
+                ProfileController(self.root, lock_path=lock).set_profile("quiet", (0,))
+            self.assertEqual(self.profile.read_text(), "performance")
+        finally:
+            release.set()
+            worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(results[0].persistent)
+        fd = acquire_singleton(lock)
+        import os
+        os.close(fd)
 
     def test_active_controller_service_is_rejected(self) -> None:
         controller = ProfileController(self.root)

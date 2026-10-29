@@ -2,6 +2,9 @@
 from contextlib import nullcontext
 from pathlib import Path
 import os
+import pickle
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -9,7 +12,8 @@ from unittest.mock import Mock, patch
 
 from awcc_linux import fan_helper, fan_hardware
 from awcc_linux.fan_policy import FanControlError
-from test_fan_session import snapshot
+from test_fan_session import Clock, FakePort, snapshot
+from awcc_linux.fan_session import FanSession
 
 
 class ExitGuardian(BaseException):
@@ -111,6 +115,7 @@ class NativeFanPortTests(unittest.TestCase):
         self.port.directory = self.port.hwmon = root
         self.port.profile = root / "profile"
         self.port.profile.write_text("custom")
+        self.port._read_profile = lambda: self.port.profile.read_text().strip()
         self.port.fence = root / "fenced"
         self.port.recovering = root / "recovering"
         self.port.verified = root / "verified"
@@ -184,12 +189,181 @@ class NativeFanPortTests(unittest.TestCase):
             self.port._set_daemon("power-saver")
         self.port.command.assert_not_called()
 
+    def test_failed_ppd_start_never_checks_matching_readback_or_enters_custom(self):
+        for failure in (subprocess.TimeoutExpired("powerprofilesctl", 20),
+                        subprocess.CompletedProcess([], 1, "", "rejected")):
+            with self.subTest(failure=failure):
+                self.port.command = Mock(side_effect=failure) if isinstance(failure, Exception) else Mock(return_value=failure)
+                self.port._verify_pair = Mock(return_value=True)
+                clock = Clock()
+                port = FakePort(clock)
+                port.set_cooling = self.port.set_cooling
+                session = FanSession(port, clock)
+                with self.assertRaises(FanControlError):
+                    session.start()
+                self.port._verify_pair.assert_not_called()
+                self.assertEqual(port.events, [("identity",), ("guardian", "balanced"), ("recover",)])
+                self.assertFalse(session.active)
+                self.assertTrue(session.restored)
+
+    def test_failed_ppd_request_releases_mutation_lock(self):
+        self.port.locked = fan_hardware.NativeFanPort.locked.__get__(self.port)
+        for failure in (subprocess.TimeoutExpired("powerprofilesctl", 20),
+                        subprocess.CompletedProcess([], 1, "", "rejected")):
+            self.port.command = Mock(side_effect=failure) if isinstance(failure, Exception) else Mock(return_value=failure)
+            with self.subTest(failure=failure), self.assertRaises(FanControlError):
+                self.port._set_daemon("power-saver")
+            # Independent open description: a leaked flock would reject this.
+            import fcntl
+            with (self.port.directory / "mutation.lock").open("a") as stream:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_successful_ppd_exit_still_requires_every_paired_readback(self):
+        self.port.command = Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
+        for mismatch in (None, 0, 1, 2, 3):
+            states = [snapshot("low-power") for _ in range(4)]
+            modes = ["power-saver"] * 4
+            if mismatch is not None:
+                states[mismatch] = snapshot("performance")
+            self.port.snapshot = Mock(side_effect=states)
+            self.port.daemon = Mock(side_effect=modes)
+            with self.subTest(mismatch=mismatch), patch.object(fan_hardware.time, "sleep"):
+                if mismatch is None:
+                    self.port.set_cooling()
+                else:
+                    with self.assertRaises(FanControlError):
+                        self.port.set_cooling()
+            self.assertEqual(self.port.snapshot.call_count, 4)
+            self.assertEqual(self.port.daemon.call_count, 4)
+
+    def test_ppd_failure_during_recovery_still_reconciles_verified_state(self):
+        for failure in (subprocess.TimeoutExpired("powerprofilesctl", 20),
+                        subprocess.CompletedProcess([], 1, "", "rejected")):
+            self.port.verified.unlink(missing_ok=True)
+            self.port.command = Mock(side_effect=failure) if isinstance(failure, Exception) else Mock(return_value=failure)
+            self.port._verify_pair = Mock(return_value=True)
+            self.port._write = Mock()
+            self.port.snapshot = Mock(return_value=snapshot("performance"))
+            self.port.daemon = Mock(return_value="performance")
+            with self.subTest(failure=failure), patch.object(fan_hardware.time, "sleep"):
+                self.assertTrue(self.port.recover())
+            self.assertEqual([call.args[2] for call in self.port.command.call_args_list], ["balanced", "performance"])
+            self.assertEqual([call.args[1] for call in self.port._write.call_args_list], [0] * 4)
+            self.assertEqual(self.port.snapshot.call_count, 4)
+
+    def test_ppd_recovery_failure_without_matching_state_never_marks_verified(self):
+        self.port.command = Mock(side_effect=subprocess.TimeoutExpired("powerprofilesctl", 20))
+        self.port._verify_pair = Mock(return_value=False)
+        self.port._write = Mock()
+        self.assertFalse(self.port.recover())
+        self.assertFalse(self.port.verified.exists())
+        self.assertEqual([call.args[1] for call in self.port._write.call_args_list
+                          if "boost" in call.args[0].name], [100] * 4)
+
     def test_slow_backend_timestamp_is_not_mistaken_for_fresh_telemetry(self):
-        self.port.backend = Mock()
-        self.port.backend.snapshot.return_value = snapshot()
+        self.port._read = Mock(return_value=pickle.dumps(snapshot()))
         with patch.object(fan_hardware.time,"monotonic",side_effect=[100,104]):
             with self.assertRaises(FanControlError):
                 self.port.snapshot()
+
+    def test_slow_profile_read_cannot_send_a_write_after_expiry_or_fence(self):
+        target = self.port.hwmon / "fan1_boost"
+        for problem in ("deadline", "fence"):
+            self.port.fence.unlink(missing_ok=True)
+            self.port.custom_deadline.write_text(str(time.monotonic() + 100))
+            def delayed_read():
+                if problem == "deadline":
+                    self.port.custom_deadline.write_text("1")
+                else:
+                    self.port.fence.touch()
+                return "custom"
+            self.port._read_profile = delayed_read
+            with self.subTest(problem=problem), self.assertRaises(FanControlError):
+                self.port.set_boost(1, 64)
+            self.assertFalse(target.exists())
+        self.port._write(self.port.profile, "performance", recovery=True)
+        self.assertEqual(self.port.profile.read_text().strip(), "performance")
+
+    def test_audit_delay_also_rechecks_deadline_immediately_before_write(self):
+        self.port.custom_deadline.write_text(str(time.monotonic() + 100))
+        def audit(event, **data):
+            if event == "write-start":
+                self.port.custom_deadline.write_text("1")
+        self.port.audit = audit
+        with self.assertRaises(FanControlError):
+            self.port.set_boost(1, 64)
+        self.assertFalse((self.port.hwmon / "fan1_boost").exists())
+
+    def test_reader_timeout_never_waits_for_an_unkillable_child(self):
+        child = Mock()
+        child.communicate.side_effect = subprocess.TimeoutExpired("reader", .01)
+        child.kill.side_effect = ProcessLookupError()
+        with patch.object(fan_hardware.subprocess, "Popen", return_value=child), patch.object(fan_hardware.threading, "Thread"):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.port.command("reader", timeout=.01)
+        child.wait.assert_not_called()
+
+    def test_stuck_snapshot_releases_recovery_lock_for_another_process(self):
+        child = subprocess.run([sys.executable, "-B", "-c", """
+import sys
+sys.path.insert(0, sys.argv[1])
+from test_fan_helper import NativeFanPortTests
+case = NativeFanPortTests()
+case.setUp()
+try:
+    case.assert_stuck_snapshot_releases_lock()
+finally:
+    case.doCleanups()
+""", str(Path(__file__).resolve().parent)], capture_output=True, text=True, timeout=5)
+        self.assertEqual(child.returncode, 0, child.stderr)
+
+    def assert_stuck_snapshot_releases_lock(self):
+        # All writers are fakes and the reader is an inert sleeping Python child.
+        ready, proceed = os.pipe()
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.close(ready)
+                self.port.locked = fan_hardware.NativeFanPort.locked.__get__(self.port)
+                self.port._set_daemon = Mock()
+                self.port._verify_pair = Mock(side_effect=lambda *_: bool(self.port.snapshot()))
+                real_popen = subprocess.Popen
+                def launch(_args, **kwargs):
+                    os.write(proceed, b"R")
+                    return real_popen([sys.executable, "-I", "-c", "import time; time.sleep(10)"], **kwargs)
+                with patch.object(fan_hardware.subprocess, "Popen", side_effect=launch), patch.object(fan_hardware, "READ_TIMEOUT", .1):
+                    self.port.recover()
+            finally:
+                os._exit(0)
+        os.close(proceed)
+        try:
+            import select
+            self.assertTrue(select.select([ready], [], [], 2)[0])
+            self.assertEqual(os.read(ready, 1), b"R")
+            # Wait for bounded reader failure, then acquire from this independent process.
+            deadline = time.monotonic() + 2
+            acquired = False
+            while time.monotonic() < deadline:
+                with (self.port.directory / "recovery.lock").open("a") as stream:
+                    import fcntl
+                    try:
+                        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        acquired = True
+                        break
+                    except BlockingIOError:
+                        time.sleep(.02)
+            self.assertTrue(acquired, "Stuck reader pinned the recovery lock")
+            self.port.locked = fan_hardware.NativeFanPort.locked.__get__(self.port)
+            self.port._set_daemon = Mock()
+            self.port._verify_pair = Mock(return_value=True)
+            self.port._write = Mock()
+            self.port.snapshot = Mock(return_value=snapshot("performance"))
+            self.port.daemon = Mock(return_value="performance")
+            with patch.object(fan_hardware.time, "sleep"):
+                self.assertTrue(self.port.recover())
+        finally:
+            os.close(ready)
+            os.waitpid(pid, 0)
 
     def test_recovery_bridges_ppd_restores_zero_then_verifies_actual_state(self):
         self.port._set_daemon = Mock()

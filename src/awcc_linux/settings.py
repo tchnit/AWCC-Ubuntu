@@ -8,22 +8,39 @@ from pathlib import Path
 from .presets import PRESETS_BY_KEY
 
 
-REFRESH_OPTIONS = (1, 2, 5)
+REFRESH_OPTIONS = (.25, .5, 1, 2, 5)
+HISTORY_OPTIONS = (15, 30, 60, 120, 300)
+THEME_OPTIONS = (("system", "Theo hệ thống"), ("light", "Sáng"), ("dark", "Tối"))
+ACCENT_OPTIONS = (
+    ("violet", "Tím", "#6253b3", "#8d8bff"),
+    ("blue", "Xanh dương", "#1c71d8", "#62a0ea"),
+    ("green", "Xanh lá", "#1b8553", "#57e389"),
+    ("orange", "Cam", "#c64600", "#ffad66"),
+    ("red", "Đỏ", "#a51d2d", "#f66151"),
+)
 
 
 @dataclass(frozen=True, slots=True)
 class AppSettings:
     preferred_preset: str = "auto"
-    refresh_seconds: int = 2
+    refresh_seconds: float = 2
+    accent_color: str = "violet"
+    theme: str = "system"
+    animate_fans: bool = True
+    history_seconds: int = 60
 
     def normalized(self) -> AppSettings:
         preset = (
             self.preferred_preset
-            if self.preferred_preset in PRESETS_BY_KEY
+            if isinstance(self.preferred_preset, str) and self.preferred_preset in PRESETS_BY_KEY
             else "auto"
         )
-        refresh = self.refresh_seconds if self.refresh_seconds in REFRESH_OPTIONS else 2
-        return AppSettings(preset, refresh)
+        refresh = self.refresh_seconds if type(self.refresh_seconds) in (int, float) and self.refresh_seconds in REFRESH_OPTIONS else 2
+        accent = self.accent_color if self.accent_color in tuple(item[0] for item in ACCENT_OPTIONS) else "violet"
+        theme = self.theme if self.theme in tuple(item[0] for item in THEME_OPTIONS) else "system"
+        animate = self.animate_fans if type(self.animate_fans) is bool else True
+        history = self.history_seconds if type(self.history_seconds) is int and self.history_seconds in HISTORY_OPTIONS else 60
+        return AppSettings(preset, refresh, accent, theme, animate, history)
 
 
 def default_settings_path() -> Path:
@@ -41,10 +58,8 @@ class SettingsStore:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(payload, dict):
                 return AppSettings()
-            settings = AppSettings(
-                preferred_preset=str(payload.get("preferred_preset", "auto")),
-                refresh_seconds=int(payload.get("refresh_seconds", 2)),
-            )
+            settings = AppSettings(**{key: value for key, value in payload.items()
+                                      if key in AppSettings.__dataclass_fields__})
         except (OSError, ValueError, TypeError, OverflowError):
             return AppSettings()
         return settings.normalized()

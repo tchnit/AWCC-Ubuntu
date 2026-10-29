@@ -1,0 +1,8 @@
+// Opt-in local policy; not installed by the application installers.
+polkit.addRule(function(action, subject) {
+    if (action.id === "io.github.awcclinux.ControlCenter.set-profile" &&
+        subject.user === "merlin" &&
+        subject.local === true && subject.active === true) {
+        return polkit.Result.YES;
+    }
+});

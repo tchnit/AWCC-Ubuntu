@@ -1,0 +1,58 @@
+{
+  "objective": "Create one bounded, photo-friendly color pattern for the exact 0d62:babc keyboard controller, then derive the physical key mapping from the operator's photograph.",
+  "mode": "static-analysis-first-hardware-write-gated",
+  "safety_constraints": [
+    "Do not reuse the 0d62:cabc key map or packets on the 0d62:babc controller.",
+    "Do not send exploratory, arbitrary, persistent, startup, firmware, flash, or save commands.",
+    "Do not detach drivers or modify kernel, udev, services, permissions, or fan/profile helpers.",
+    "Any real write must be a fixed reviewed command with an exact device identity, deadline, lock, competing-handle check, and stated recovery behavior.",
+    "Require explicit approval after the exact BABC packet sequence and visible pattern are known."
+  ],
+  "steps": [
+    {
+      "id": 1,
+      "goal": "Confirm the exact keyboard identity and separate known evidence from the incompatible CABC map.",
+      "tools": ["tools/check-led-devices.py", "PROJECT_STATUS.md", "local research artifacts"],
+      "acceptance": "The plan targets only 0d62:babc and makes no inferred key-index claim.",
+      "status": "completed",
+      "result": "Passive inventory identifies one 0d62:babc DELL Technologies Keyboard with a 154-byte descriptor; the available x17 R1 map targets 0d62:cabc and is excluded."
+    },
+    {
+      "id": 2,
+      "goal": "Find an exact-BABC static protocol source sufficient to construct a non-persistent all-key photo pattern.",
+      "tools": ["rg", "static binary/source review", "primary-source web search"],
+      "acceptance": "Packet format, report path, zone/index domain, and non-persistent semantics are supported by exact-device evidence rather than analogy.",
+      "status": "completed",
+      "result": "The exact local BABC descriptor declares the API-v5 0xCC/64-byte feature transport used by upstream for Darfon controllers. No current BABC device-table entry exists, so no physical mapping is claimed; the CABC x17 table only bounds a discovery range of indices 0-95."
+    },
+    {
+      "id": 3,
+      "goal": "Implement the smallest fixed helper command and mock tests only if step 2 succeeds.",
+      "tools": ["apply_patch", "unittest"],
+      "acceptance": "The helper accepts no user packet/index/color input and rejects every device identity except the reviewed BABC controller.",
+      "status": "completed",
+      "result": "Added a separate fixed BABC helper, wrapper, PolicyKit action, rollback installer, nine focused mock tests, and a protocol/safety note. Three base-5 color frames uniquely encode indices 0-95 for photographs, then one cyan final frame runs. The final full 570-test no-write suite passed in 32.946s. Nothing was installed or sent to the keyboard."
+    },
+    {
+      "id": 4,
+      "goal": "Present the exact visible pattern, write count, duration, and recovery limitation for explicit approval.",
+      "tools": ["plan.json", "chat confirmation"],
+      "acceptance": "The operator explicitly approves the precise bounded write after reviewing its risks.",
+      "status": "blocked_pending_explicit_approval"
+    },
+    {
+      "id": 5,
+      "goal": "Run the approved fixed command once and collect the operator's photograph.",
+      "tools": ["reviewed helper", "operator photograph"],
+      "acceptance": "Host output is recorded without calling it hardware verification, and the photo visibly distinguishes candidate indices for mapping.",
+      "status": "pending"
+    },
+    {
+      "id": 6,
+      "goal": "Derive and test the frontend mapping from the photograph without changing hardware contracts.",
+      "tools": ["image inspection", "apply_patch", "unittest", "render_controls.py"],
+      "acceptance": "The mapping is traceable to the photo, preserves accessibility and existing safety boundaries, and passes no-write tests.",
+      "status": "pending"
+    }
+  ]
+}

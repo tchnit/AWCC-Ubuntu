@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,6 +35,29 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertEqual(self.store.load(), expected)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
+    def test_subsecond_refresh_and_display_preferences_round_trip(self):
+        for seconds in (.25, .5):
+            expected = AppSettings("quiet", seconds, "green", "dark", False, 300)
+            self.store.save(expected)
+            self.assertEqual(self.store.load(), expected)
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_sub_minute_history_options_round_trip(self):
+        for seconds in (15, 30):
+            expected = AppSettings(history_seconds=seconds)
+            self.store.save(expected)
+            self.assertEqual(self.store.load(), expected)
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_invalid_preference_types_fall_back_without_losing_valid_fields(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(json.dumps({"preferred_preset": [], "refresh_seconds": True,
+            "accent_color": {}, "theme": [], "animate_fans": "false", "history_seconds": 60.0}))
+        self.assertEqual(self.store.load(), AppSettings())
+        self.path.write_text(json.dumps({"preferred_preset": "quiet", "refresh_seconds": .5,
+            "theme": "invalid", "history_seconds": 999}))
+        self.assertEqual(self.store.load(), AppSettings("quiet", .5))
+
     def test_invalid_values_are_normalized(self) -> None:
         self.path.parent.mkdir(parents=True)
         self.path.write_text(
@@ -63,7 +87,7 @@ class SettingsStoreTests(unittest.TestCase):
         self.store.save(self.store.load())
 
         payload = json.loads(self.path.read_text(encoding="utf-8"))
-        self.assertEqual(payload, {"preferred_preset": "balanced", "refresh_seconds": 5})
+        self.assertEqual(payload, asdict(AppSettings("balanced", 5)))
 
 
 class PresetTests(unittest.TestCase):

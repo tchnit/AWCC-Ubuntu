@@ -1,0 +1,1117 @@
+# Project status — verified 2026-10-28
+
+## Stadium per-ID colors and clockwise order verified — 2026-10-29
+
+Applied IDs10–19 as ten fixed distinct colors in one API-v4 session,leaving
+the non-persistent palette active for inspection. Status ready33;all13 reports
+returned34;no fallback or relevant kernel message. Focused26/full553 no-write
+tests passed. Installed helper matches source;backup
+`/var/backups/awcc-led-helper.7rlAjs`. Operator confirmed that the Stadium
+changed successfully,verifying simultaneous per-ID colors for IDs10–19.
+ID10 is at the center of the top edge;IDs11–19 continue clockwise. The preview
+now uses ten real Stadium zones and v2 drafts rather than the old12-segment
+illustration. No save/default/startup or generic LED control is exposed. Details:
+`docs/LED_API4_SESSION_TRIAL_2026-10-29.md`.
+
+Preview-only UI now shows the ten verified Stadium IDs in their clockwise
+physical layout and labels logo ID1. Draft layout is v2;v1 is rejected rather
+than silently remapped. LED UI/draft13 and full553 no-write tests passed.
+Dark980 and narrow480/125% renders were inspected;the Stadium order remains
+readable without horizontal page overflow. No desktop install or LED write was
+performed by this UI change.
+
+## Stadium IDs 10–19 swept; physical order pending — 2026-10-29
+
+After operator-confirmed red→green→blue→violet behavior on front-logo zone1,
+ran one fixed red sweep over candidate Stadium IDs10–19,2s each,then violet
+logo fallback. Status ready33;all44 output reports returned34;fallback completed.
+Focused22 and full549 no-write tests passed. Installed helper matches source;
+backup `/var/backups/awcc-led-helper.hZDfgc`. No USB/HID error or lockup appeared;
+one generic perf sampling-rate warning was retained without attributing it to
+LED. Operator observation of Stadium coverage/order is still required. Details:
+`docs/LED_API4_SESSION_TRIAL_2026-10-29.md`.
+
+## Front-logo RGB order verified — 2026-10-29
+
+Ran one fixed zone1 red→green→blue sequence (2s each) followed by violet
+fallback,using a complete API-v4 session per color. Initial status was ready33;
+all16 output reports returned34;fallback completed;no relevant kernel warning.
+Focused19 and full546 no-write tests passed. Installed helper matches source;
+backup `/var/backups/awcc-led-helper.Q3ZZUQ`. An unchanged second run produced
+the same transcript hash;the operator confirmed all four visible colors in the
+requested order,verifying RGB byte order for zone1. Details:
+`docs/LED_API4_SESSION_TRIAL_2026-10-29.md`.
+
+## API v4 LED session trial visibly controls front logo — 2026-10-29
+
+Added one fixed, bounded x17 R1 chassis command matching the reviewed
+AlienFX-Tools API-v4 lifecycle: control status, remove/new, candidate zone1
+color, finish/play, then the same sequence for violet fallback. No save,
+default, startup, keyboard or arbitrary HID route. Focused17 and full544
+no-write tests passed;0 failures/errors/skips. Installed helper matches source;
+backup `/var/backups/awcc-led-helper.LQHkHj`. The real trial exited0:status
+read returned34 zero bytes;all eight output ioctls returned34;fallback completed;
+no relevant new kernel warning. Operator then observed the front logo change
+color,verifying a visible effect and mapping chassis zone ID1 to that logo on
+this machine. Exact cyan/violet fidelity was not separately reported;the
+original effect was not and cannot currently be restored. Details:
+`docs/LED_API4_SESSION_TRIAL_2026-10-29.md`.
+
+## Two fixed LED trials completed; no visible color change — 2026-10-29
+
+User requested install/write. Installed dedicated fixed lid helper+wrapper+
+PolicyKit action after auth;backup/var/backups/awcc-led-helper.Dt6hog. Hashes
+match,old root fan/profile files unchanged,production certificate absent.
+No new password-free rule or desktop install. Full537 tests passed32.434s,
+0 failures/errors/skips;10 installed helper tests passed0.010s. Preflight check
+completed exit0,no hardware writes. After explicit user acceptance,the
+lid-only cyan3s→violet command completed exit0:two34-byte host writes
+accepted,no input reports or errors,`fallback_sent=true`. The helper reports
+`color_verified=false` and `original_state_restored=false`. Visual effect and
+actual target were not established:the operator reports no visible color
+change. The previous effect was not restored or verified. Follow-up switched
+this exact fixed trial to control-endpoint `HIDIOCSOUTPUT(34)`;installed helper
+matches source after backup at /var/backups/awcc-led-helper.jsZy1d. The second
+physical trial exited0;both ioctl calls returned34,with no input report;
+operator reports no LED region changed. Full540-test no-write suite passed32.104s;
+installed13 tests passed. Transcripts:
+research/results/led-lid-trial-2026-10-28-run1.jsonl and
+research/results/led-lid-trial-control-output-2026-10-28-run2.jsonl. Details:
+docs/LED_HELPER_TRIAL_2026-10-28.md.
+
+Next LED investigation:the reviewed APIv4 paths initialize an animation slot
+and finish/play it. Those commands can affect other lighting zones and the
+current RGB/effect baseline cannot be read back. Awaiting operator description
+of currently lit regions before designing a bounded trial;no session/reset/
+play/save or further zone-ID write has been executed.
+
+## LED protocol reviewed offline — 2026-10-28
+
+Cross-checked pinned AlienFX-Tools/OpenRGB direct34-byte chassis color packet;
+added research-only encoder and4 regressions,no transport/CLI/UI binding. Only
+candidate lid1/Ring10–19 accepted,power/touchpad excluded. Distinguished direct
+color/non-saved playback from persistent save/default/startup operations;
+firmware persistence/rollback remains unproven. SDK keyboard status itself
+sends a request;no such call executed. No BABC entry in inspected Darfon CSV
+sections,so exact keyboard map remains unresolved. Full527 passed31.757s,
+0 failures/errors/skips. No install/permissions/hardware change. Details and
+future helper constraints:docs/LED_PROTOCOL_REVIEW_2026-10-28.md.
+
+## LED passive discovery — 2026-10-28
+
+Observed187c:0550 AW-ELC and0d62:babc keyboard via USB/sysfs;cached descriptor
+sizes25/154 with hashes recorded. Root-only device nodes unchanged,no device
+opens/vendor commands. Upstream x17 R1 CSV gives candidate Ring IDs10–19 but
+keyboardPIDcabc differs;no verified mapping or UI/draft migration. Added passive
+inventory module/CLI and4 regressions. Full523 passed31.807s,0 failures/errors/
+skips. No desktop/helper/system/hardware changes. Next:offline protocol review
+and BABC map identification,before separately approved bounded lighting tests.
+Evidence and caveats:docs/LED_DISCOVERY_2026-10-28.md.
+
+## LED local draft completed — workspace only, 2026-10-28
+
+Added explicit save/open for one named preview draft in user config,private0600
+atomic JSON,versioned US85 preview zone schema,64KiB limit. No startup load,
+autosave,hardware addresses or helper calls. Invalid/read/write failures preserve
+saved file/preview;loading mixed colors suppresses editor callbacks. Unsaved
+status and same-swatch/new-selection behavior corrected.9 regressions added;
+full519 passed31.968s,0 failures/errors/skips. Dark980/light480125% inspected.
+No desktop installation/system/helper/hardware changes. Effects and real LED
+transport still absent;Stadium12 segments still illustrative. Details:
+docs/LED_UI_DESIGN.md. Logs/screenshots:research/results/led-draft-*.
+
+## LED keyboard form corrected — workspace only, 2026-10-28
+
+Replaced equal-width73-key sketch with photo-referenced US ANSI85-key form:
+quarter-key Gtk.Grid geometry,staggered rows,wide modifiers/Space/Backspace,
+Home/End/Del,right media column and inverted-T arrows. Kept horizontal scroll
+at narrow widths and all preview-only behavior. Regional layout of operator's
+physical keyboard not independently confirmed.4 focused LED tests pass;full
+510 tests passed31.205s,0 failures/errors/skips. Dark980/light480125% inspected.
+No installer/helper/hardware changes. References:docs/LED_UI_DESIGN.md.
+
+## LED studio frontend — workspace only, 2026-10-28
+
+Added fifth LED tab with isolated static-color preview: keyboard keys, power,
+lid logo and 12 explicitly illustrative Stadium segments; no touchpad LED.
+Multi-selection, HEX validation, palette, brightness and reset work locally.
+No helpers, hardware discovery/writes, persistence or effects. Navigation fits
+480px; keyboard scrolls independently. Dark980/light480 at125% text inspected.
+Full final suite509 passed in29.625s,0 failures/errors/skips;4 new regressions.
+Initial508-test run failed only outdated four-tab expectation; updated to test
+all five. GTK deprecated API warnings remain;no markup warning after title fix.
+Not installed;existing desktop/helper installation unchanged. Scope and next
+steps:docs/LED_UI_DESIGN.md. Logs/screenshots:research/results/led-design-*.
+
+## Persistent local authorization — 2026-10-28
+
+User authorized password-free access for all three existing Control Center
+helpers. Installed exact action/program allow-list for merlin/local/active;
+backed up and retired old profile/temporary fan rules. No generic root grant,
+helper change, hardware write or production unlock. 505 no-write tests passed,
+0 failures/errors/skips,22.050s;3 focused rule tests passed. Live invalid-command
+authorization probes reached all three helpers; generic pkexec/sudo still require
+authentication. Backup and scope: docs/LOCAL_CONTROL_CENTER_POLICY.md.
+
+## BOOST uses settings accent;visible notes removed — 2026-10-28
+
+Replaced fixed nitro colors with existing accent tokens for core,border,glow,
+hover/press and pulse. Removed both below-button note labels;disabled reason
+remains in tooltip/accessibility description. Monochrome lightning follows
+color instead of emoji yellow. No hardware behavior change. Full504 tests
+passed,0 failures/errors/skips,21.987s;6 installed UI tests passed,2.665s.
+User-only desktop updated/reopened PID104596 after backup at
+/home/merlin/.local/share/awcc-nitro-accent-backup.gKjUknjS. Root manifest
+unchanged. Preview inspected;no actual fan command.
+
+## Nitro BOOST button visual refresh installed — 2026-10-28
+
+UI-only update:round centered BOOST/MAX SPEED directly below four fan gauges,
+before history;gold/orange halo,purple core,lightning,hover/press and2.4s CSS
+pulse. Motion respects app/system preference and busy/disabled state;native
+keyboard focus and one-shot caption/accessibility retained. No handler,
+protocol,command or root helper change. UI fixtures default to fake MaxSpeed
+transport,including visual renders. Dark980px/light480px150%text inspected.
+Full source502pass/21.693s;final installed502pass/22.688s,0failures/errors/skips.
+User desktop backup:/home/merlin/.local/share/awcc-nitro-backup.6zsF8Uak.
+Root manifest unchanged. Desktop reopened PID98108;no actual fan command.
+
+## Max Speed one-shot installed — 2026-10-28
+
+After separate approval/PolicyKit auth,installed only dedicated new core/
+wrapper/policy and updated desktop offline. Root backup:
+/var/backups/awcc-max-speed.2ZZP43;desktop+manifest backup:
+/home/merlin/.local/share/awcc-max-speed-backup.PiqUDrJz. Old root files/policies
+SHA256 unchanged,a30353c4 fan payload unchanged,production certificate absent.
+Installed package matches source;PolicyKit action recognized;button enabled
+in installed no-click fixture smoke.499 installed no-write tests passed,
+0 failures/errors/skips,22.132s. Desktop reopened PID73228. No actual fan
+command or hardware validation performed. See docs/MAX_SPEED_ONCE_2026-10-28.md.
+Workspace-only entry below is the previous phase.
+
+## Max Speed one-shot implemented — workspace only, 2026-10-28
+
+User accepted a fixed highest-state SMM request once per fan,not Custom or
+continuous control. Added separate core/helper/client/PolicyKit/installer and
+top-of-Fans button. Root checks identity/topology/auto,shared lock,all-fds-open
+before four literal255 writes. No post-write hardware read,retry,profile/enable
+setter or loop;reports request acknowledgement only. Existing production
+gate/root fan payload unchanged. Not installed or exercised on real hardware.
+See docs/MAX_SPEED_ONCE_2026-10-28.md. Installation requires separate approval.
+Full499 no-write tests passed,0 failures/errors/skips,21.215s. Narrow480px
+Fans rendering inspected;missing-helper reason displayed. Root payload still
+a30353c4,production certificate absent. No existing root helper updated.
+
+## Logging trial measured31a3→EAXffff;stock restored — 2026-10-28
+
+Separately approved temporary logging-driver trial completed:one31a3 enable
+only,WMI backend status0,response EAX0000ffff,unchanged0,low16_ffff1,1673us.
+Thus wrapper's failure-sentinel branch producedEINVAL22,not timeout or
+unchanged input. Firmware's internal rejection reason still unknown. No30a3/
+PWM/profile write. Stock restored,4 owner+4 independent baselines passed;
+no matching new kernel warning. Desktop reopened PID28389,no writer left.
+Pre/post full483 tests passed,0 failures/errors/skips,20.823s/20.231s. Root
+backup:/var/backups/awcc-enable31-log.hkor9vsg. Root audit matches console.
+No certificate/gate/rule/persistent driver change. Details:
+docs/SMM_ENABLE31_LOGGING_TRIAL_2026-10-28.md. Preparation below is historical.
+
+## Enable31 diagnostics prepared offline — 2026-10-28
+
+Current binding is WMI;retained WMI parser does not explicitly returnEINVAL,
+wrapper can map unchanged EAX/low16ffff to it. Old trial log lacks registers.
+Built separate logging-only candidate,NOT LOADED;no new hardware write/
+installation/pin/gate change.482 tests passed,0 failures/errors/skips,20.841s.
+Existing trial harness pins old artifact;review/adapt before a separately
+authorized enable-only test. See docs/SMM_ENABLE31_DIAGNOSTICS_2026-10-28.md.
+
+## Global enable31 rejected; stock restored — 2026-10-28
+
+Following separate explicit approval, temporarily loaded reviewed30a3/31a3
+candidate and attempted ONLY31a3 enable once while alreadyauto. Correct
+write-only global topology confirmed; write returnedEINVAL22. No30a3/PWM/
+profile setter. Candidate removed, exact backed-up stock reloaded; four owner
+and four independent post-exit samples confirm original AC/Performance/boost0/
+auto2/RPM baseline. No matching new kernel warning. Production remains closed.
+Root backup:/var/backups/awcc-enable31.s3fb7_09. Evidence and test results:
+docs/SMM_GLOBAL_ENABLE31_2026-10-28.md. Older offline-only section below
+describes the preparation phase, not the current completed trial.
+Before trial476 passed/20.701s. First post-trial475 passed/1 GTK-focus failure/
+20.080s;isolated recheck1 passed/.612s;final suite476 passed/20.844s.0 errors/
+skips in all runs. Intermittent focus cause unproven,no UI assertions muted.
+Desktop reopened PID782061;no privileged test/recovery/module-loader remains.
+
+## Per-fan manual observations/global preparation — 2026-10-28
+
+Requested both SMM mechanisms. Stock per-fan enable1/enable2 tested on all4
+channels with7 mode samples per fan from~48ms through4s. All28 wereauto2 and
+PWM ENODATA;0/4 retained manual at observed times. All4 guarded trials and
+restoration passed,8 writes only to selected enable nodes,no PWM speed writes.
+Four independent post-exit baseline checks passed;no matching kernel warning.
+Desktop reopened PID760659,no research/helper writer remains.
+
+Global34a3/35a3 not repeated:rejected on same BIOS/kernel. Separate30a3/31a3
+exact-DMI candidate built offline successfully,NOT LOADED. No verified x17
+recovery command;module-load/enable-only test requires fresh explicit approval
+and reviewed harness. Stock srcversion597467C636F648DDB75F4DC unchanged.
+Full463 no-write tests passed,0 failures/errors/skips,19.793s. Details and
+global prerequisites:docs/SMM_MANUAL_METHODS_2026-10-28.md. Production closed.
+
+## Remaining SMM sweep completed — 2026-10-28
+
+After request to try all,prepared separate explicit64–225 plan:648 points on
+four channels,all integers,unchanged8-point chunks/65s guardian/guards.0–63
+excluded as aliases of known zero-state request,NOT counted as passed. Original
+run1 evidence untouched. Run2 path:research/results/dell-smm-pwm-64-225-2026-10-28-run2.
+Run2 completed-short-dwell:648/648 unique writes and guard-passing observations,
+0failures,84 verified restorations,no in-flight,exit0. All648 target samples
+reportedauto2 and PWM ENODATA;NOT162 independent speeds or exclusive manual
+ownership. Combined original904 coverage:648pass/1failed/255untested. Four
+post-exit baseline samples passed;no matching kernel warning. Desktop reopened
+PID701356,no research/helper writer remains. Post-trial454 tests passed,
+0 failures/errors/skips,19.803s. Source/installed app/root payloada30353c4
+unchanged,production/old experimental gates closed. See
+docs/SMM_PWM_64_225_2026-10-28.md for exact scope,metrics,hashes and limitations.
+
+## Requested SMM PWM0–225 sweep — stopped, 2026-10-28
+
+Operator requested all904 integer/channel points. Research coordinator with
+8-point chunks/65s guardian/1s dwell attempted ONLY pwm1=0: both SMM1/AWCC1
+reported0RPM,so guard stopped before the next value.0passed/1failed/903untested.
+Owner auto2 write succeeded but immediate readback still0;guardian later
+verified restoration. Four independent post-exit observations confirm AC1,
+Performance,boost0,auto2 and5000/5000/3000/3000RPM. No matching kernel warning.
+No writer left running;desktop reopened. No production/helper/driver changes.
+
+Original checkpoint restored=false is an aggregation limitation:it ignored
+watchdog-restored=true. Evidence left unchanged;future aggregation fixed and
+tested. Recovery settling after auto needs review before more off-state tests.
+Full453 no-write tests passed,0 failures/errors/skips,19.521s. Details/evidence:
+docs/SMM_PWM_RANGE_2026-10-28.md. No auto-resume or monitoring started.
+
+## PPD fix installed and bounded trials complete — 2026-10-28
+
+Operator-approved backup/install completed. Only root fan_hardware.py changed;
+desktop reinstalled offline. Source/desktop/root payload matcha30353c4678b7796438f01c66ebdae3deb10a2d2c1334d5115641f1ce2f8f048.
+Root backup:/var/backups/awcc-ppd-fix-20261028.i7824xcs;desktop backup:
+/home/merlin/.local/share/awcc-ppd-fix-20261028.zbj2jq. Historical core pin,
+opt-in and all guards unchanged; production and old experimental route CLOSED.
+
+No-start validation-route4/4 passed without writes. Real validation fan1
+raw100/150/100:4100/5100/4100RPM,45 samples,other channels stable during target
+phases. Stop,EOF,heartbeat and fixed60s lease all passed with root audit and
+4 independent original-baseline control samples each. Fault helper exits1
+are expected; all four runners exited0. No new matching kernel warning. PPD
+requests all returned0: hardware timeout branch remains untested. Post-trial
+suite444 passed,0 failures/errors/skips,21.117s. No production record created.
+Full deployment/evidence/risks:docs/PPD_FIX_DEPLOYMENT_2026-10-28.md.
+The workspace-only and readiness sections below are historical prior states.
+
+## Fan startup PPD failure fix — workspace only, 2026-10-28
+
+NativeFanPort now rejects startup on PPD timeout or nonzero exit, even when
+subsequent observations could match Low Power. FanSession's existing exception
+path invokes recovery before any Custom/boost initialization. Recovery still
+reconciles actual state after CLI failure; no guardian/owner termination added.
+Mutation lock is released on failure. Lease/deadline/thermal guards unchanged.
+
+Five new test methods cover startup failure/recovery, lock release, all four
+paired readbacks, recovery after CLI failure, and failed recovery without false
+verification. Before fix: two targeted methods produced four failing subtests.
+After fix: focused69 passed; full443 passed,0 failures/errors/skips,20.338s,
+G_DEBUG=fatal-criticals,exit0. Log:/tmp/awcc-ppd-startup-fix-tests.log.
+
+No install or hardware writes. Installed core remains46ef39ffeaa78588557217fd8548a1409aca66ce5df540462deedc8b540b8615;
+source core isf5aec6274cdffc6385456af774a47117bdc8e94b70ec7589d7febcc5e43e9ded.
+Measured pin deliberately unchanged: source is no longer authorized by prior
+experimental evidence. Production certificate remains absent. Installed helper
+still has old startup behavior; this is not a deployed fix. Late PPD commits,
+firmware/kernel stalls and recovery transients still require separate work.
+
+## Production-readiness safety checks — 2026-10-28
+
+Operator requested continued validation toward production. Ran four actual
+installed-helper NO-START probes:production denied77;experimental EOF-before-
+start0,premature-set1,malformed-JSON1,all expected outcomes.4passed/0failed,
+no start commands,no hardware setters,empty root audits,mutated=false and
+unchanged Performance/boost0/auto2. This is not active recovery certification.
+Full438 no-write tests passed,0 failures/errors/skips,20.430s;3 new regressions.
+No system installation/permission/guard/gate/certificate change.
+
+Production still blocked:full0–255 accepts failed fan3/4 raw0;latest PPD timeout
+before Custom unresolved;recovery transients need assessment;current-route
+fault/UI/all-channel E2E incomplete. Older core fault tests are historical,not
+certification of new full payload/routes. See docs/PRODUCTION_READINESS_2026-10-28.md.
+
+## Same values and all-channel observation — 2026-10-28
+
+Both100/150/100,15 samples/phase at1Hz,only fan1 target changes. Common AWCC
+RPM source:SMM tails5550/5600/5550;WMI4100/5100/4100. Same evaluator:SMMfalse,
+WMItrue;SMM100/150 collapse to same default state. Other-channel B/A2 max
+deviations versus settled A1:SMM0/100/0RPM for AWCC2/3/4,WMI0/0/0.90 samples
+retain both numberings. Whole sessions still affect others:WMI initializes all
+boosts100;restoration transients on both;WMI root first restore sample AWCC3=800.
+Both exited0/restored=true;independent4 baseline observations after each.
+
+WMI starting→ready37.80s;root audit shows PPD power-saver timeout BEFORE Custom,
+then4 verified LowPower pairs. Fan phase success is NOT a fix for the stall.
+No matching new kernel warning. Full435 no-write tests passed,0 failures/errors/
+skips,20.278s before trials. No install/gate/certificate change. See
+docs/SAME_VALUES_CROSS_CHANNEL_2026-10-28.md and CSV/root-audit copy.
+
+## Standardized A/B/A repeat — 2026-10-28
+
+Operator requested correction of the different driver sequences. Both now
+tested A1/B/A2,15 samples at1Hz each,one target command per phase,no reassertion.
+SMM128/192/128 tails5600/5600/5600RPM; WMI100/150/100 tails4100/5100/4100RPM.
+Same unchanged evaluator: SMM two-level-responsive=false, WMI=true. Both
+execution/recovery passed exit0; do not conflate those with responsiveness.
+All90 measured samples and source-hash-bound assessment/CSV retained. Independent
+post-exit checks confirm original Performance/boost0/BIOS-auto/all-fan RPM.
+No new matching kernel warning, no install/gate change. Full no-write suite
+432 passed,0 failures/errors/skips,20.276s before hardware writes;3 new tests.
+Profiles/boost baselines and physical targets still differ, so no universal
+driver ranking. See docs/STANDARDIZED_FAN_ABA_2026-10-28.md. Earlier comparison
+below is historical and had different protocols. Production stays closed.
+
+## Sequential driver comparison — 2026-10-28
+
+Approved SMM PWM192 single/repeat run3 and guarded WMI100→150→100 fan1 run1
+both completed exit0, with verified state restoration and no matching new
+kernel warning. SMM tail medians6000(single)/6450(repeat), auto flags stayed2.
+Repeat waited for3 baseline-band samples before writing. WMI tail medians
+4100/5100/4100, stable/repeatable,45 samples. Later independent observers
+confirmed original Performance,boost0,BIOS-auto and5000/5000/3000/3000RPM.
+Conditions differ (SMM Performance/boost0 versus WMI Custom/all100 baseline);
+this is not a matched-duty performance comparison or production validation.
+Full no-write suite429 tests,0 failures/errors/skips,20.267s; two new research
+regressions, no helper/app installation or gate changes. Evidence and CSV:
+docs/FAN_DRIVER_COMPARISON_2026-10-28.md. Stall risk remains unresolved.
+
+## dell_smm PWM192 recheck — 2026-10-28
+
+Explicitly approved one-channel trial completed exit0:one pwm1=192 write and
+five repeated192 writes over15s; three pwm1_enable=2 restoration requests.
+SMM1 RPM rose from4900–5000 to~6400–6500, but enables stayed2/2/2/2 throughout.
+Performance and AWCC boosts0 unchanged. Final internal state restoration plus
+four independent later snapshots confirm original auto/profile/boost/RPM
+baseline. No matching new kernel warning. This is transient influence, NOT
+stable manual takeover or production verification; other channels untested.
+See docs/DELL_SMM_PWM_RECHECK_2026-10-28.md. No install/gate/config change.
+
+## Limited experiment installed — 2026-10-28
+
+Operator explicitly approved backup, desktop/helper installation and the
+separate experimental opt-in, NOT a hardware trial. Installed v0.1.2+fanraw255.2
+offline and restarted desktop PID190957. Source, installed user package and
+root fan modules match; installed payload SHA256:
+7135fa07d499f6124ba1b347a3403156b4839602d0a0ca7a6a492d04a1601b45.
+Common helper check passes. Root and normal-user checks: experimental gate
+open; production gate closed, production verification record absent. Opt-in
+root:root0644 (initial0600 prevented user gate reads; corrected and rechecked).
+Default UI mode still production; select experimental explicitly each launch.
+
+Backup desktop: /home/merlin/.local/share/awcc-deployment-20261028.W2gSYV.
+Root backup with rollback manifest: /var/backups/awcc-limited-20261028.dvh3gfr1;
+installer additional backup: /var/backups/awcc-fan-helper.RMdghC.
+Deployment held the existing profile/fan singleton lock; no recovery owner or
+research writer was running/terminated. No hardware writes or settings changes
+were issued; no fan session launched. New route still NOT hardware-validated.
+Full no-write rerun:422 tests,0 failures/errors/skips,exit0,22.899s;
+G_DEBUG=fatal-criticals. Monitoring remains paused. Earlier entries below are
+historical states. See docs/DEPLOYMENT_LIMITED_2026-10-28.md.
+
+## Limited experimental fan mode — source only, 2026-10-28
+
+Working copy: /home/merlin/Projects/awcc-ubuntu, HEAD c2ab741 plus existing
+uncommitted work. Monitoring was paused at the operator's request; leave off.
+
+Checkpoint fan-range-sweep-2026-10-27-run1.json is sampled-complete, 108/108
+selected points:106 passed,2 failed (fan3/raw0 and fan4/raw0), no in-flight
+case. Including earlier dense points:144 distinct results,142 passed,2 failed.
+This is NOT full1024-value coverage or production certification.
+
+Implemented a separate experimental-session route, root-owned payload-bound
+operator opt-in, default-off UI selector and the106-point allow-list in UI,
+client and helper. Keeps thermal guards,60s lease,75s hard deadline, heartbeat,
+one altered channel and recovery. Only starts from Balanced/Performance; helper
+owns the Custom transition. Raw is firmware ABI, not PWM percent.
+
+No installation, opt-in creation or hardware writes were performed for this
+implementation. Installed payload remains the sampled 8ae1db3a…; source fan
+dispatch/integrity intentionally differs until separately approved deployment.
+Production record remains absent. New dispatch/opt-in/UI has NOT been hardware
+validated. Intermittent PPD/profile stalls and external-controller races remain.
+See docs/LIMITED_FAN_EXPERIMENT_2026-10-28.md for deployment/recovery boundaries.
+
+No-write suite with G_DEBUG=fatal-criticals:422 tests,0 failures/errors/skips,
+22.126s. Includes12 new policy/helper/client regressions and4 UI regressions
+(explicit confirmation, limits, no preview writes, narrow-window/keyboard).
+The initial GTK CheckButton label construction failed tests and was corrected
+before this passing full run. Unit tests do not establish hardware safety.
+
+## Working copy moved to Home — 2026-10-27
+
+Use **/home/merlin/Projects/awcc-ubuntu** for all future work. The NTFS source
+at /media/merlin/New Volume/File/awcc-ubuntu is preserved read-only: kernel
+reported dirty filesystem, so no force-mount or repair was attempted. All
+3,247 entries (including .git, uncommitted/untracked files and ignored local
+evidence) were copied with rsync; checksum dry-run showed no differences and
+Git status matched exactly before the migration notes/path updates below.
+HEAD remains c2ab741. Git fsck found no corrupt/missing objects (existing
+dangling trees were retained). No files were deleted from either location.
+
+Heartbeat theo-d-i-b-th-qu-t-awcc now reads Home every five minutes. Historical
+absolute transcript/review paths remain unchanged as evidence; map the old
+workspace prefix to the new one when reading them. Checkpoint, result counts,
+payload, kernel reviews and original start time were not rewritten. .venv
+activation/pip launchers were repointed locally; pyvenv.cfg's creation command
+is retained as provenance. run.sh already discovers its own directory; the
+installed desktop entry already points to its separate ~/.local installation.
+
+Full no-write suite in Home: **406 tests, 0 failures/errors/skips**, exit0,
+22.166s. Installed-helper check passed. No hardware writes, installed payload
+change or production unlock. Sweep remains paused at80/108 sampled points,
+116 results (115 passed/1 failed), next fan3/raw255; sensor preflight must be
+rechecked before any explicitly approved resume. Migration is not a hardware
+validation or a repair of NTFS. Use the Home copy, not the stale NTFS copy.
+
+## Step-10 sampling — resumed, 2026-10-27
+
+Operator requested raw increments10–20 instead of1; selected10. The prior
+sweep paused with41 passes (fan1/raw0–40); raw41 was never requested because
+initialization left insufficient fixed lease margin. Its helper and four
+independent observations confirmed restoration. No remaining research writer.
+Read-only preflight passed; installed helper still matches source.
+
+Research runner now persists --raw-step (1/10/20), retains all prior results,
+always includes raw255 and distinguishes selected-plan progress from full
+coverage. Step10 has108 selected cases, five already covered; 103 remain.
+Skipped values are unverified, not passes. Completion is sampled-complete,
+not full-range or production certification. All guards/recovery unchanged.
+Three sampling regressions added; full no-write suite406 tests, 0 failures,
+errors/skips, exit0,22.964s. Pre-step checkpoint backup *.before-step10.json.
+Detached PID183699 resumed at fan1/raw50; read checkpoint for live progress.
+See docs/FAN_RANGE_SWEEP_2026-10-27.md. Intermittent stall remains unresolved.
+
+## Reviewed kernel-warning continuation — 2026-10-27
+
+Sweep reached 33 passed cases (fan1/raw0–32), then paused after two 25-second
+CPU softlockups at 12:50. Root audit correlates this with Performance→LowPower
+PPD timeout during raw32 initialization, before Custom/raw32 writes; the exact
+firmware/kernel cause remains unresolved. The operator explicitly authorized
+reviewing only those two old warnings, keeping all new warnings blocking.
+
+Research runner now stores cursor/boot-ID/message identities and review
+metadata without changing the original checkpoint epoch or completed results.
+Acceptance requires a fresh, hash-bound passed/restored profile cycle and a
+full preflight under its existing singleton lock. No privileged/helper, guard,
+deadline or production-gate change. Full no-write suite: **403 tests, 0 failures,
+errors or skips**, exit0, 23.173s (9 new review regressions).
+
+Fresh cycle run3 passed: LowPower3.711660s, Performance3.751831s; four internal
+and four independent paired observations each, boost0, BIOSauto, positive RPM,
+no new kernel warnings. Review accepted and sweep resumed detached PID126331
+at fan1/raw33, with 33 completed cases at that observation. Read the checkpoint
+for current progress; this is not a fix for the intermittent stall or a promise
+of uninterrupted completion. Pre-review checkpoint preserved alongside it as
+`fan-range-sweep-2026-10-27-run1.before-kernel-review.json`.
+Details: `docs/FAN_RANGE_SWEEP_2026-10-27.md`; local evidence:
+`research/results/kernel-warning-review-2026-10-27-run1.json` and
+`research/results/hardware-profile-stall-recheck-2026-10-27-run3.jsonl`.
+
+## Temporary fan authorization — installed, 2026-10-27
+
+With explicit approval, a separate local rule permits merlin/local/active to
+invoke only the exact fan helper action/program until 2026-10-28 11:30 +07.
+No sudo/general pkexec grant; production gate and recovery remain unchanged.
+The existing sweep was not restarted or interrupted. Authentication is no
+longer required for matching new sessions during that window. Source, scope,
+live no-write authorization checks, backup and rollback: `docs/LOCAL_FAN_POLICY.md`.
+Full no-write suite: **394 tests, 0 failures/errors/skips**, exit 0, 29.703 s.
+
+## Guarded full-range sweep — launched, 2026-10-27
+
+Operator approved 1,024 separate 35-sample trials, automatically continuing
+past ordinary RPM/boost or stability failures only after verified recovery.
+New research-only controller pins the installed candidate and checkpoints
+pass/fail results; safety, initialization, authentication or unresolved
+recovery errors pause it. No app/helper/permission/gate change. Full no-write
+suite before launch: **393 tests, 0 failures/errors/skips**, 22.036 seconds.
+
+Controller launched as PID 500354. Initial live evidence: fan1/raw0 passed
+35 samples, tail 2200/2200/2200/2200 RPM and verified restoration; fan1/raw1
+then started. This is not completion of the sweep. Read current status from
+`research/results/fan-range-sweep-2026-10-27-run1.json`, not this launch note.
+At launch PolicyKit still needed local authentication; see the temporary rule
+above for the later change. Interrupted in-flight cases need
+manual reconciliation before resume; do not start a second writer. Production
+gate remains closed. Details: `docs/FAN_RANGE_SWEEP_2026-10-27.md`.
+
+## Latest endpoint retry — failed and restored, 2026-10-27
+
+Follow-up requested skipping fan3 endpoints. Fan4/raw0 was ACKed but triggered
+the helper RPM/boost guard; audit places recovery ~1.237 seconds after write.
+Its observer sample was already in Balanced recovery, so it does not identify
+the original offending value. The announced fail-fast sequence stopped before
+raw255 or fan1/fan2 trials. Four independent restored samples and root audit
+passed. Final Performance, boosts 0, BIOS auto, RPM5000/5000/3000/3000; no new
+kernel warning or source/guard change. Fan3 received no endpoint command
+(normal session all-100 initialization/baseline restoration still applied).
+
+Explicitly approved raw-0/255 endpoint batch stopped at its first trial,
+fan3 raw 0. The raw-0 write was ACKed, then the helper itself triggered its
+RPM/boost guard and initiated recovery ~1.655 seconds after the write. The
+observer's second snapshot (Balanced/all zero RPM/boost) was captured during
+recovery and is not proof of physical fan stop or the original failed value.
+Both runner/helper exited 1; root audit and four independent post-exit samples
+confirmed restored Performance, boost 0 and BIOS auto. No 255 or other-channel
+endpoint trial ran. No new kernel warning found; no source/guard changed.
+The rejected helper snapshot is still missing, so the exact offending value
+must be instrumented before a further retry. Production gate stays closed.
+Evidence: `docs/FAN_ENDPOINTS_2026-10-27.md`.
+
+## Latest fan fault recovery — verified, 2026-10-27
+
+With explicit approval, closed five stale preview processes (kept main app)
+and ran sequential installed-helper EOF, heartbeat-loss and fixed-lease
+validation sessions on the unchanged `8ae1db3a…7c8b820` candidate. All three
+passed with four independent post-exit restored samples each. Root audit
+confirmed guardian firing for heartbeat loss and successful recovery; lease
+recovery started at the approximately 60-second active boundary. Helper exits
+1 for heartbeat/lease were expected; all runner exits were 0. First Custom
+write took 27.210 seconds; no deadline/guard was changed and no new kernel
+warning was found. Final Performance, boosts 0, BIOS auto, AWCC RPM
+5000/5000/3000/3000. Full no-write suite: **382 tests, 0 failures/errors/skips**,
+19.658 seconds; helper check and whitespace check passed.
+
+Production manual fan control is still closed: all-range/endpoints,
+sustained/multi-channel and production UI behavior are unverified; historical
+fan3 raw-0 failure remains unresolved. No verification record created.
+Evidence and limitations: `docs/FAN_RECOVERY_2026-10-27.md`. Earlier missing
+fault-test statements below describe their original historical checkpoints.
+
+## Latest resource dials — installed, 2026-10-27
+
+Only the four round gauges in Resources now show CPU %, Intel iGPU %, NVIDIA
+GPU % and RAM %. Their solid arcs use the existing accent style and do not
+rotate. Missing, invalid or stale readings show unknown, genuine zero remains
+zero. RAM uses MemTotal minus MemAvailable. Below them, the existing CPU/GPU
+load+frequency charts, RAM GiB chart, temperature chart and three information
+cards remain unchanged. Fan gauges, animation and the scroll fix are preserved.
+Intel iGPU sampling reuses the previously tested unprivileged DRM reader;
+only readable clients on integrated Intel i915/xe PCI *:00:02.0 are covered.
+Discovery is every two seconds; known counters use the selected poll cadence.
+
+Full no-write suite: **382 tests, 0 failures/errors/skips**, 33.357 seconds,
+including 86 GTK tests with fatal criticals. Four telemetry regressions and a
+new gauge zero/invalid/stale/widget-reuse regression pass. Existing tests now
+verify four resource dials, original charts and original cards together.
+Desktop installed successfully; all installed Python modules match source.
+Live smoke passed with 22 real samples and all four percentage readings.
+History chart/history source files match the prior backup byte-for-byte;
+original cards, settings on disk and the closed fan gate were verified.
+Inspected native gauge capture; installed preview remains on Overview.
+Backup and evidence are recorded in TASK_LOG.md. No privileged deployment.
+
+## Resource change reverted at user request — 2026-10-27
+
+Restored ui.py, history_chart.py, resource_telemetry.py and telemetry_history.py
+byte-for-byte from the backup immediately preceding the CPU/iGPU/GPU/RAM
+utilization change. The three original resource cards (CPU clock/load, NVIDIA
+clock/load, RAM used/total GiB) and four original history charts are back.
+The scroll stutter fix remains. Tests and current documentation match the
+restored behavior; the earlier resource rollout in TASK_LOG.md is historical.
+
+Reinstalled desktop successfully. Full no-write suite: **377 tests, 0 failures,
+errors or skips**, 34.541 seconds, with fatal GTK criticals. Live installed
+smoke received 16 real samples, checked the restored labels/charts, exact backup
+and source/installed module equality, unchanged preferences and closed fan gate.
+The previous resource-change preview was closed; the restored installed window
+remains on Overview. No hardware or privileged configuration changes.
+
+## Latest scroll stutter fix — installed, 2026-10-27
+
+Telemetry refresh no longer resets the scroll adjustment for unchanged layout,
+and a delayed layout restoration respects any intervening scroll movement.
+Fresh timer polls render once when the sample arrives; stale samples still
+immediately disable expired controls. Charts reuse their Cairo/GDK texture
+between updates, invalidating on refresh, size, scale, text DPI, foreground,
+palette or time-window changes. No extra dependency or hardware setter.
+
+Full suite: **377 tests, 0 failures/errors/skips**, exit 0, 30.318 seconds.
+Installed GTK suite: **85 tests**, exit 0, 25.688 seconds; fatal GTK criticals
+were enabled. Three regressions cover scroll/geometry races, fresh/stale timer
+behavior and texture reuse/invalidation (20 snapshots require one raster).
+Installed desktop smoke emitted **790 GTK scroll events** across four pages
+while receiving **78 real samples** at 0.25 seconds: **0 application scroll
+rewinds**, 134 distinct positions. This exercises GTK input/interpolation,
+not physical mouse/touchpad input or a measured frame-rate guarantee. Original
+preferences on disk are unchanged; the installed preview remains on Overview.
+All installed Python modules match source, helper compatibility and whitespace
+checks pass. Backup/logs and smoke evidence are recorded in `TASK_LOG.md`.
+
+## Earlier gaming desktop skin — installed, 2026-10-27
+
+The desktop now uses a gaming visual style: blue-black surfaces, restrained
+accent neon borders, sharper panel corners, a branded gamepad hero, clear
+selected navigation and monospaced metric/RPM values. Temperature dials split
+the available row evenly. A matching light palette keeps readable dark text;
+all five accent choices and the existing system/light/dark preference work.
+The four semantic temperature colors, solid chart lines, 360° dashed fan
+rings, telemetry intervals and all hardware guards remain intact.
+
+Full suite: **374 tests, 0 failures/errors/skips**, exit 0, 22.590 seconds.
+Installed GTK suite: **82 tests**, exit 0, 21.796 seconds. Both ran with fatal
+GTK criticals. Existing keyboard, disabled-control reasons, recovery and
+narrow/150%-text checks pass; a new regression checks light/dark surface and
+foreground colors, decorative emblem role and accent behavior without reads.
+Fixture captures covered Overview, Modes, Fans and narrow/light Settings.
+Installed live smoke visited all four pages, all accents and both themes;
+final dark/light captures were inspected. User preferences were restored
+exactly, source/installed Python modules match, and the final installed
+window is open on Overview. Backup and evidence are in `TASK_LOG.md`.
+
+## Earlier temperature colors and solid curves — installed, 2026-10-27
+
+Temperature curves now use four fixed semantic colors: CPU blue, GPU orange,
+RAM/SODIMM purple and other sensors green. Colors follow sensor labels,
+remain stable across topology/order changes, and are independent of the
+application accent palette. Every time-series curve and legend marker now
+uses a solid line. Missing-data gaps remain; the Fans-page dashed rotating
+dials retain their existing appearance and RPM-driven motion.
+
+Full suite: **373 tests, 0 failures/errors/skips**, exit 0, 18.972 seconds.
+Installed GTK suite: **81 tests**, exit 0, 16.232 seconds. Both ran with fatal
+GTK criticals. A regression checks semantic palette/legend consistency,
+solid colored raster coverage and stability when the accent changes.
+Fixture and installed temperature captures were inspected. Live installed
+smoke checked four real sensor readings, all accent choices, solid legends
+and preserved user preferences. Source/installed Python modules match; the
+window remains open on Overview near the temperature chart. Evidence is in
+`TASK_LOG.md`.
+
+## Earlier display preferences and subsecond refresh — installed, 2026-10-27
+
+Settings now starts with five controls: refresh at 250/500 ms or 1/2/5 s,
+five accent colors, system/light/dark appearance, 1/2/5-minute charts and
+fan animation on/off. Choices save immediately to the existing user JSON;
+failed saves roll back controls and effects. Existing JSON remains usable,
+invalid fields fall back safely, and preset changes preserve display fields.
+Accents apply to gauges, primary chart lines and GTK highlights, with light/
+dark contrast variants and distinguishable secondary curves.
+
+Telemetry keeps the existing single-flight background reader and switches
+to millisecond GLib scheduling. Read requests are skipped while busy; display
+changes render cached data only. History is bounded at 1201 samples, enough
+for five minutes at 250 ms. Animation honors both application and GTK motion
+preferences. Fan indicators remain confined to Fans; no control policy,
+helper, deadline, recovery or verification record changed.
+
+Full suite: **372 tests, 0 failures/errors/skips**, exit 0, 17.972 seconds.
+Installed GTK suite: **80 tests**, exit 0, 15.117 seconds. Both ran with fatal
+GTK criticals. Dark and light/480x520/150%-text captures were inspected.
+Live installed validation exercised all options, persistence and no concurrent
+reads: median sample spacing **503 ms** at 500 ms and **256 ms** at 250 ms.
+The user's interval is now saved at **500 ms**, with the prior preset,
+accent, theme, animation and one-minute chart choice preserved. The installed
+window is open on Settings; all source/installed Python modules match.
+Backup, screenshots and measurements are recorded in `TASK_LOG.md`.
+
+## Earlier dashed 360-degree fan rings — installed, 2026-10-27
+
+Restored the original dashed appearance, distributing 40 dashes evenly over
+all 360 degrees. Each dash covers 72% of its angular step; the remaining
+small gaps are uniform, with no large open sector and no continuous base.
+RPM-proportional rotation, shading and fixed center values remain unchanged.
+Overview still contains no fan displays.
+
+Full suite: **363 tests, 0 failures/errors/skips**, exit 0, 16.717 seconds
+with fatal GTK criticals. The revised regression samples all 40 dash centers
+and all 40 small gaps at missing/zero/half/full reference fractions and
+confirms rotation remains visible. The dashed 360° render was inspected;
+installed GTK suite passed **74 tests**, exit 0, 13.737 seconds. Live
+installed smoke verified the 5000/3000 RPM speed ratio, hidden suspension
+and resume on Fans. Final installed dashes were visually inspected and
+source/installed Python modules match. Evidence is in `TASK_LOG.md`.
+
+## Earlier seamless fan rings — installed, 2026-10-27
+
+Fan RPM rings are now continuous closed 360° circles, without the open arc
+or gaps between segments. A closed base and gently varying color keep the
+ring connected while making RPM-proportional rotation visible even at full
+reference speed. Central values stay fixed; temperature arcs are unchanged.
+Overview still contains no fan displays. Motion lifecycle and controls remain
+unchanged.
+
+Full suite: **363 tests, 0 failures/errors/skips**, exit 0, 16.285 seconds
+with fatal GTK criticals. A regression checks nonempty ring pixels across
+all 360 degrees at missing/zero/half/full reference fractions and confirms
+rotation stays visible at 100%. The rendered closed rings were inspected.
+Installed GTK suite: **74 tests**, exit 0, 13.069 seconds. Live installed
+smoke verified the 5000/3000 RPM rotation ratio, stopping while hidden and
+resuming on Fans; closed-ring captures were inspected. Source/installed
+Python modules match and the final window is open on Fans. Evidence is in
+`TASK_LOG.md`.
+
+## Earlier RPM-driven rotating rings — installed, 2026-10-27
+
+The segmented ring around each fan RPM value now rotates; the separate
+three-blade icon is removed. The central number, units and inner circle stay
+fixed. Angle accumulates from frame-time deltas and measured RPM, so speed
+changes keep the current phase and higher RPM spins proportionally faster.
+3000 RPM maps to one visual turn per second for readability. Existing
+zero/missing/stale, hidden-page and system-motion-preference stops remain.
+Overview still has no fan displays and control behavior is unchanged.
+
+Full suite: **362 tests, 0 failures/errors/skips**, exit 0, 15.890 seconds
+with fatal GTK criticals. A new regression checks 2× RPM gives 2× angular
+advance, the central reading stays unchanged and the old icon is absent.
+Installed GTK suite: **73 tests**, exit 0, 12.736 seconds. Live installed
+smoke verified 5000/3000 RPM channels advance in the same 5:3 ratio, hidden
+callbacks stop and remapping resumes. The final window is open on Fans;
+source and installed Python modules match. Details are in `TASK_LOG.md`.
+
+## Earlier fan rotation — installed, 2026-10-27
+
+The Fans-page RPM dials now have a blue-violet three-blade icon in the ring
+opening. It rotates when fresh RPM is positive, stops for zero/missing/stale
+readings, and stays static when GTK animations are disabled. Tick callbacks
+are attached only while the widget is mapped and removed on unmap, so hidden
+fan dials do not keep rendering. Mapping restores animation from cached RPM.
+This is decorative motion, not a simulation of mechanical RPM; telemetry
+polling, fan controls and Overview's temperature-only layout are unchanged.
+
+Full suite: **361 tests, 0 failures/errors/skips**, exit 0, 17.223 seconds
+with fatal GTK criticals. New regressions verify state/motion preferences,
+actual angle/raster changes, callback reuse and hidden-page suspension.
+Installed GTK suite: **72 tests**, exit 0, 13.826 seconds. Dark and
+narrow/light/150% fixture captures were inspected. Live installed smoke
+verified changing blade angles/raster, zero hidden callbacks and resume on
+Fans, where the final window remains open. Details are in `TASK_LOG.md`.
+
+## Earlier fan-page separation — installed, 2026-10-27
+
+Overview contains only CPU/GPU temperature dials and CPU/RAM/GPU/temperature
+charts. All fan displays are on the Fans page: RPM dials, history chart,
+channel details and running-fan count. The relocated RPM chart still shares
+the existing history; polling, control guards and recovery are unchanged.
+
+Full suite: **359 tests, 0 failures/errors/skips**, exit 0, 16.773 seconds
+with fatal GTK criticals. Installed GTK suite: **70 tests**, exit 0,
+13.741 seconds. Live smoke confirms two temperature dials in Overview and
+four fan dials plus RPM history on Fans. Both installed pages were inspected.
+A regression verifies fan widget ancestry and shared history. Details are in
+`TASK_LOG.md`.
+
+## Earlier circular monitor/fan gauges — installed, 2026-10-27
+
+Added blue-violet circular indicators matching the supplied visual reference:
+smooth temperature arcs for CPU/GPU and segmented fan rings with actual RPM.
+Overview groups CPU and GPU sensors with their fans, above the existing
+one-minute Resources charts. The Fans page has a dial for every channel,
+while detailed rows and all controls remain available. Layout wraps for
+narrow windows and enlarged text; plots have accessible value descriptions.
+
+Temperature uses an explicitly labeled 0–100 °C display scale. Fan rings use
+only a valid firmware fan_max reference, with the percentage labeled as a
+reference rather than a calibrated speed limit. Unknown reference leaves
+the ring unfilled; missing/stale readings show —. No polling, timer,
+dependency, hardware-control or privileged-helper change.
+
+Full no-write suite: **358 tests, 0 failures/errors/skips**, exit 0,
+16.051 seconds, with `G_DEBUG=fatal-criticals`. Installed GTK suite:
+**69 tests**, exit 0, 12.920 seconds. Dark and narrow/light/150% fixture
+layouts and both installed pages were inspected. Live smoke checked all
+six monitor dials and four fan dials against cached telemetry. The installed
+window remains open on Overview; deployment evidence is in `TASK_LOG.md`.
+
+## Earlier Resources overview — installed, 2026-10-27
+
+Overview now follows the installed GNOME System Monitor Resources layout:
+separate stacked CPU, RAM, GPU, temperature and fan charts, visible together
+without a selector. Each section has a title, time grid, lightly filled
+curves and a current-value legend. CPU/GPU show load and frequency (% of
+reported maximum) as distinct lines. Narrow views reduce time labels to
+60 seconds / 30 seconds / now. Existing navigation and metric cards remain.
+
+All plots share the existing one-minute history (at most 61 samples).
+Missing, failed or stale readings create gaps. Suspend time is included;
+frequency still uses cpuinfo_max_freq and clocks.max.graphics. There are
+no extra hardware reads, timers, dependencies or control changes.
+
+Full no-write suite: **354 tests, 0 failures/errors/skips**, exit 0,
+14.536 seconds. Installed GTK suite: **65 tests**, exit 0, 11.165 seconds
+with `G_DEBUG=fatal-criticals`. Visual checks covered dark mode and light mode
+at 480x520 with 150% text. Helper compatibility and whitespace checks pass.
+Deployment details and installed-package validation are in `TASK_LOG.md`.
+
+## Latest desktop navigation — installed, 2026-10-26
+
+The desktop now has four native menu tabs pinned under its title bar:
+Overview, Modes, Fans and Settings. Each tab shows its own content, updates
+the page title, and starts at the top when selected. Telemetry refresh keeps
+the selected tab and pending fan values. Active fan sessions mark the Fans
+tab and expose a persistent stop/recovery button in the window header.
+
+Full no-write suite: **338 tests, 0 failures/errors/skips**, exit 0,
+12.225 seconds. The installed package passed **58 GTK tests** with
+`G_DEBUG=fatal-criticals`, exit 0, 8.974 seconds. Visual checks covered all
+four pages, light/dark themes, and 480x520 at 150% text including the native
+header and recovery button. The installed window matches source and passed
+read-only navigation through all four tabs with live telemetry; it remains
+open on Overview. Helper compatibility passes and the fan gate stays closed.
+Backup and details are in `TASK_LOG.md`.
+
+## Earlier desktop UX — installed, 2026-10-26
+
+Common usage modes and the actual current thermal profile now appear before
+telemetry, with aligned actions and concise Vietnamese descriptions. All six
+thermal profiles remain available under an accessible disclosure button.
+Fan monitoring stays compact; advanced fan controls are opt-in and always
+shown during an active session so stop/recovery stays accessible. Normal BIOS
+automatic control no longer displays an alarm banner; stale data, controller
+conflicts and active fan sessions still surface their status.
+
+The full no-write suite passed **333 tests, 0 failures/errors/skips**, exit 0,
+11.896 seconds. The installed package also passed **53 GTK tests** with
+`G_DEBUG=fatal-criticals`, exit 0. Visual checks covered light/dark themes and
+480x520 with 150% text, including expanded advanced controls. The user desktop
+installation matches source and reads live telemetry. Helper compatibility
+still passes; production fan control remains closed. No profile/fan hardware
+write or privileged-helper installation was part of this frontend work.
+Backup and deployment details are appended to `TASK_LOG.md`.
+
+## Latest fan validation — production gate still closed
+
+Standing operator approval covered the described candidate trials. Read-only
+checks reconfirmed matching source/installed payload
+`8ae1db3a53557535f3eb7bd4461c716846abf091bbd5d1b6fc5925cec7c8b820`.
+Real validation-session trials passed raw 64 → 100 → 64 on all four channels,
+with median RPM 3300/4100/3300, 3200/4100/3300, 1700/2700/1700 and
+1200/2000/1200 respectively. Every passed session verified ordinary stop
+recovery with four independent post-exit samples. Fan3's first attempt and
+the EOF trial were not started (GNOME modal/PolicyKit failure, exit 126);
+fan3 retry passed, EOF/heartbeat/lease recovery remain unvalidated on this
+payload. Full-range/endpoints and production UI path remain unverified.
+Final Performance/PPD Performance, boosts 0, BIOS auto, RPM
+5000/5000/3000/3000; no new kernel warning found in the trial interval.
+No guard or production record changed. Details and preserved failures:
+`docs/FAN_VALIDATION_2026-10-26.md`.
+Post-trial no-write suite: **321 tests, 0 failures/errors/skips**, exit 0,
+8.487 seconds; source/installed helper check and diff whitespace check passed.
+
+## Latest deployment — slow profile transitions
+
+The installed follow-up increases each profile PPD Set timeout from 20 to 60
+seconds, including recovery. After a forward CLI timeout, the helper checks
+four PPD/platform pairs before deciding success or recovery; it does not
+issue a Balanced alias bridge on that timeout path. The existing shared lock
+covers reconciliation and recovery, and the client still preserves the helper
+and stays busy beyond its 75-second observation timeout. UI busy text now
+explains that profile transitions can pause the machine. Fan-session command
+timeouts, leases, guards and production gate are unchanged.
+
+Post-install no-write suite: **321 tests, 0 failures, 0 errors, 0 skipped**,
+exit 0 (7.886 seconds). Desktop and root helper match source; installed GUI
+smoke exited 0. Payload digest:
+`8ae1db3a53557535f3eb7bd4461c716846abf091bbd5d1b6fc5925cec7c8b820`.
+Authorized hardware trial passed Performance → Low Power (3.444 seconds) →
+Performance (3.420 seconds), with four independent paired observations each
+and four additional final samples. No new kernel warning was found during
+the trial. Final state Performance/PPD Performance, all boost 0, BIOS auto.
+The old long pause was not reproduced: this does **not** validate the real
+60-second timeout/reconciliation or fault-recovery path. Balanced+, Custom
+remain pending on this payload. Subsequent native fan results are above.
+Backups and transcript:
+`docs/DEPLOYMENT_2026-10-26.md` (follow-up section).
+
+The 60-second value
+is a command budget, not a whole-transaction or kernel-stall deadline. Four
+matching read-backs cannot prove a timed-out D-Bus request has drained, so a
+very late firmware/daemon commit remains a recovery race risk. No general
+gaming-laptop defect or fix for the kernel soft lockup has been established.
+
+## Earlier hardware failure — previous payload
+
+The subsequent Low Power request **failed** its 20-second PPD command timeout.
+A 26-second kernel soft lockup in `cpuidle_enter_state` occurred during the
+same interval; causality is unknown. The helper restored Performance, and
+four immediate plus four later independent samples confirmed Performance,
+boost 0, BIOS auto and AC online. Further writes stopped; Balanced+ and Custom
+were not attempted. See `docs/REMAINING_PROFILES_2026-10-26.md`. No guard,
+timeout or production record was changed. Do not treat Low Power as validated
+on that earlier payload or extrapolate successes to untested paths. The later
+follow-up trial is recorded above; this failed evidence remains preserved.
+
+## Current workspace update — 2026-10-26
+
+The five audit Must fix findings have source fixes and no-write regressions;
+see `docs/MUST_FIX_REMEDIATION_2026-10-26.md`. App-owned PPD transactions now
+run in the profile helper under the shared fan/profile lock, including baseline,
+verification and rollback. Profile-client timeout preserves the recovery owner
+and stays busy until its final acknowledgement. Fan recovery uses bounded
+reader processes; native writes recheck deadline/fence immediately before
+writing. PPD controls require a matching updated helper.
+
+Final no-write suite: **314 tests, 0 failures, 0 errors, 0 skipped**, exit 0,
+using the documented `unittest discover -v` command. `git diff --check` passed.
+
+The desktop revision is now installed and matches source; its five-second
+smoke run exited 0. Desktop backup:
+`/home/merlin/.local/share/awcc-desktop-backup.20261026.7gHQvJ`.
+Pre-install no-write suite: **315 passed, 0 failures/errors/skips**.
+Helper deployment completed after the operator authenticated locally. Root
+backup: `/var/backups/awcc-helper.4s5Osp`. Helper ownership/mode and source
+comparison passed; candidate digest is
+`0cdfbea57690fe639920f85bd68dbd002d8628c876f81fc036e2a097fa76ab63`.
+Real Balanced, Quiet and Performance transitions passed through the installed
+clients, with four independent read-backs per step and baseline restored to
+Performance. Run1's overly strict Quiet/PPD expectation failed; run2 used the
+historically supported Quiet+power-saver pairing and passed. Both transcripts
+are preserved; see `docs/DEPLOYMENT_2026-10-26.md`. No current-payload fan
+session was run, the fan record is absent and production remains closed.
+
+## Snapshot and evidence level
+
+- At the start of the handoff audit, `main` was clean and matched `origin/main` at
+  `c2ab741` (`Save AWCC recovery baseline and project source`). Git history in
+  this checkout contains that commit and `2146696 awcc recovery`. There is no
+  frontend-redesign commit yet. Current uncommitted frontend changes are
+  `src/awcc_linux/ui.py`, `tests/test_ui_controls.py`, and
+  `tests/render_controls.py`; this handoff's `AGENTS.md`, `PROJECT_STATUS.md`,
+  and `TASK_LOG.md` remain untracked until committed.
+- Source declares `0.1.2+fanraw255.2` in `pyproject.toml`. The current machine
+  reports Alienware x17 R1, BIOS 1.27.0, kernel `7.0.0-38-generic` (read-only
+  DMI/`uname` checks). These facts are machine-specific.
+- Handoff baseline full run:
+  `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -B -m unittest discover -s tests -v`
+  → **289 tests run, 0 failures/errors, 0 skipped, exit 0**. After the UI
+  redesign, the same suite with `-q` ran **295 tests, 0 failures/errors, 0
+  skipped, exit 0**. The tests use
+  fixtures/fake processes; they did not validate real fan writes. This machine
+  has the local ACPI dump needed by a DSDT test; a public clone may skip it.
+- At handoff, `python3 -B tools/check-helper.py` returned exit 1 because the
+  installed profile-helper payload differed from source. On 2026-10-24, the
+  three differing root modules were backed up and synchronized with explicit
+  user approval. The checker now exits 0 and `fan_candidate_reason()` is
+  `None`. `fan-control-verified.json` is still absent, so
+  `fan_deployment_reason()` remains non-`None` and production fan sessions
+  remain **blocked**. The synchronization itself did not write hardware;
+  separately authorized candidate sessions were run afterward, as detailed
+  below. No driver change was made.
+
+## Purpose and current architecture
+
+`src/awcc_linux/application.py` starts a single GTK/libadwaita window.
+`ui.py` builds the dashboard, reads immutable snapshots through a single-flight
+background `SnapshotPoller`, and sends explicit user intents to profile/fan
+clients. `backend.py`/`discovery.py` read AWCC WMI, legacy dell-smm, sensors,
+RPM, boost and platform profile; `resource_telemetry.py` reads CPU/GPU/RAM.
+Standard thermal profiles use PPD through the PolicyKit profile helper;
+other allow-listed profiles use its direct profile route. Both routes hold
+the shared lock through verification/recovery. A separate fan helper implements a bounded JSONL session,
+native AWCC boost port, heartbeat/guardian/rollback, and deployment fingerprint
+gate. Install scripts for the user desktop and root helpers are separate.
+`research/` holds diagnostic code and dated evidence, not production UI.
+
+## Frontend redesign: actual state
+
+Verified in source/tests: the existing single scrolling dashboard has dynamic
+sensor and CPU/GPU/RAM cards, four AWCC fan rows with raw 0–255 sliders and
+explicit Apply buttons, presets, six thermal-profile choices, status/reason
+cards, refresh settings, and scroll-position preservation. Fan sliders require
+Custom, an acknowledged session, and an open deployment gate; on this machine
+the gate is closed. Phase 5B fan modes and custom curves are absent from the
+desktop UI. GTK integration tests cover these behaviors with fakes.
+
+The requested redesign is implemented in source and, as of 2026-10-24, in the
+current user's desktop installation. The
+single-page GTK/libadwaita dashboard has a restrained theme-aware visual
+system, responsive metric/profile cards, a 480×520 minimum window, clearer
+section hierarchy, current/stale-data status, empty states, and vertical fan
+rows separating measured RPM from requested raw levels. Starting a fan session
+now requires an explicit confirmation dialog; stale snapshots block new fan
+and profile writes while leaving an active session's recovery button available.
+The existing backend clients and privileged helpers were not changed. Six new
+GTK tests cover those states and a narrow-window layout.
+
+The user-scope desktop app was installed with `tools/install-desktop.sh` on
+2026-10-24 after **295 tests passed, 0 failures/errors, 0 skipped**. The old
+desktop installation and `.desktop` entry were backed up at
+`/home/merlin/.local/share/awcc-desktop-backup.20261024.FVoRVV` and compared
+before installation. A post-install directory comparison found the installed
+`awcc_linux` package identical to source, and the desktop entry resolved to
+the installed launcher. The installed application opened without startup
+errors during a six-second smoke run; a separate 1080×800 screenshot from the
+installed package was rendered and visually inspected. The privileged helpers
+were not modified during that desktop-only installation. Three root library
+modules were synchronized later, as recorded below; `fan_deployment_reason()`
+still blocks production fan sessions because no current-payload E2E verification
+record exists.
+
+Visual QA used no-write GTK fixtures at 500×700, 800×760, and 1200×850; the
+source application was also opened in a short non-unique GTK launch, rendered
+at 1080×800 with live read-only telemetry, and visually inspected without
+startup errors. These checks do not establish real keyboard/screen-reader
+accessibility, hardware behavior, or appearance in every theme/locale. The
+redesign brief is the current user's attached request, not a recovered earlier
+implementation specification.
+
+## Implemented, but validation is limited
+
+- Historical reports document six thermal profiles being exercised on this
+  x17 R1/BIOS via PPD or the then-installed helper, and diagnostic physical
+  RPM response on all four AWCC channels at raw 64/100. Phase 5Q documents
+  fan1 end-to-end via the then-installed fan helper. These are **past runs**,
+  not validation of the remediated source or today's installed payload.
+- The latest remediation code addresses shared lock, lease deadline, bounded
+  PPD recovery, competing-controller checks, client timeout, ACK validation,
+  and desktop-entry quoting. The 2026-10-24 payload matched its installation.
+  That earlier payload's authorized validation passed raw 64/100/64
+  on all four channels plus stop, EOF, watchdog-triggered heartbeat-loss and
+  fixed-lease recovery, with independent post-exit observations.
+- The source accepts raw 0–255, not percent RPM. A fan1 raw 0/255/0 trial
+  showed directional RPM response and safe restoration but **failed** the
+  pre-existing 15-second stability criterion. Separately held fan1/fan2
+  endpoints had stable 35-second tails, but fan3 raw 0 triggered an
+  RPM/boost/spinning guard failure at its second sample. The offending value
+  was not recorded, so its precise cause is unknown. Fan4 endpoints, other
+  raw values, long-running/multi-channel behavior, and the production
+  client/UI path remain unverified. The production gate stays closed.
+
+## Open risks and next actions
+
+Read-only preflight on 2026-10-24 found exactly three differing root modules:
+`profile_control.py`, `profile_recovery.py`, and `fan_hardware.py`. With explicit
+approval, those files alone were backed up to
+`/var/backups/awcc-three-module-sync.RanVdljW` and synchronized from source.
+Post-install byte comparison, root ownership/mode (`0644`), and
+`tools/check-helper.py` passed; `fan_candidate_reason()` is `None`. The full
+no-write suite passed **300 tests, 0 failures/errors, 0 skipped** after the
+runner's hold-result regression test was added. Candidate hardware results and limitations are
+documented in `docs/PHASE5R_CURRENT_HELPER_VALIDATION.md`.
+The 2026-10-26 helper now has real Balanced, Quiet and Performance evidence.
+Low Power, Balanced+ and Custom were not re-exercised on this payload. Native
+fan sessions and fault recovery still require current-payload validation.
+
+1. Keep fan production closed. Review and later validate a coherent deployment
+   of the 2026-10-26 changes. App-owned PPD now shares the root fan/profile
+   lock; unrelated external controllers still do not honor it. Driver write
+   stalls remain a hardware limitation despite bounded diagnostic readers.
+2. Review the uncommitted UI diff, then perform a manual keyboard and
+   screen-reader pass (including focus order and contrast in light/dark themes)
+   before claiming full frontend accessibility. The desktop app is installed;
+   privileged helper deployment remains a separate decision.
+3. Re-run the no-write suite after any further UI changes. Do not infer
+   hardware safety from visual QA, unit tests, or an offline wheel build.
+4. Diagnose fan3's raw-0 guard failure from independent evidence before any
+   repeat write; do not suppress the guard or assume the fan merely settled
+   slowly. Validate production client/UI path without weakening guards.
+   Do not create a verification record or enable production fan control until
+   the required safety evidence is complete.
+
+Details: `README.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`,
+`docs/PHASE5K_ALL_THERMAL_PROFILES.md`,
+`docs/PHASE5Q_WARM_CPU_FAN_E2E.md`,
+`docs/PHASE5R_CURRENT_HELPER_VALIDATION.md`. No tracked PDF/HTML/HTM or pre-existing
+`AGENTS.md`/`PROJECT_STATUS.md`/`TASK_LOG.md` was found in this checkout.

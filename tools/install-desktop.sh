@@ -26,6 +26,7 @@ trap cleanup EXIT
 
 "${PYTHON_BIN}" -c '
 import gi
+import cairo
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 '

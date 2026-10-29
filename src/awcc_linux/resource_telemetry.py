@@ -6,6 +6,8 @@ import math
 from pathlib import Path
 import shutil
 import subprocess
+import time
+from typing import Callable
 
 from .models import SystemSnapshot
 
@@ -18,6 +20,9 @@ class ResourceMetrics:
     gpu_percent: float | None = None
     ram_used_bytes: int | None = None
     ram_total_bytes: int | None = None
+    cpu_max_mhz: float | None = None
+    gpu_max_mhz: float | None = None
+    igpu_percent: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,10 +49,69 @@ def _number(value: str, maximum: float) -> float | None:
 class ResourceReader:
     """Sample counters without sleeping; first CPU utilization is unknown."""
 
-    def __init__(self, proc_root: Path = Path("/proc"), sys_root: Path = Path("/sys")):
+    def __init__(
+        self,
+        proc_root: Path = Path("/proc"),
+        sys_root: Path = Path("/sys"),
+        gpu_reader: Callable[[], tuple[float | None, float | None, float | None]] | None = None,
+    ):
         self.proc_root = proc_root
         self.sys_root = sys_root
+        self.gpu_reader = gpu_reader
         self._previous_cpu: tuple[int, int] | None = None
+        self._previous_igpu: tuple[int, dict] | None = None
+        self._igpu_paths: list[Path] = []
+        self._igpu_discovery_at = 0.0
+
+    def _igpu_percent(self) -> float | None:
+        counters, capacities = {}, {}
+        discovery_at = time.monotonic()
+        # Discover new clients every two seconds; sample known counters at the selected refresh rate.
+        if discovery_at >= self._igpu_discovery_at:
+            self._igpu_paths = []
+            for path in self.proc_root.glob("[0-9]*/fd/*"):
+                try:
+                    target = str(path.readlink())
+                except OSError:
+                    continue
+                if target.startswith(("/dev/dri/card", "/dev/dri/renderD")):
+                    self._igpu_paths.append(path.parent.parent / "fdinfo" / path.name)
+            self._igpu_discovery_at = discovery_at + 2
+        for path in self._igpu_paths:
+            fields = dict(line.split(":", 1) for line in
+                          _read(path).splitlines() if ":" in line)
+            fields = {key: value.strip() for key, value in fields.items()}
+            # Intel's integrated PCI function; keep discrete Intel/NVIDIA clients separate.
+            device, client = fields.get("drm-pdev", ""), fields.get("drm-client-id", "")
+            if fields.get("drm-driver") not in ("i915", "xe") or not device.endswith(":00:02.0") or not client.isdecimal():
+                continue
+            for key, value in fields.items():
+                if not key.startswith("drm-engine-") or key.startswith("drm-engine-capacity-"):
+                    continue
+                engine = key.removeprefix("drm-engine-")
+                parts = value.split()
+                capacity = fields.get(f"drm-engine-capacity-{engine}", "1")
+                if len(parts) != 2 or not parts[0].isdecimal() or parts[1] != "ns" or not capacity.isdecimal() or int(capacity) <= 0:
+                    continue
+                identity = device, client, engine
+                counters[identity] = max(counters.get(identity, 0), int(parts[0]))
+                capacities[engine] = max(capacities.get(engine, 1), int(capacity))
+        now = time.monotonic_ns()
+        previous = self._previous_igpu
+        if previous is not None:
+            # Drivers may temporarily report counters below their previous high-water mark.
+            counters = {key: max(value, previous[1].get(key, 0)) for key, value in counters.items()}
+        self._previous_igpu = now, counters
+        if previous is None or now <= previous[0]:
+            return None
+        busy = {}
+        for key, value in counters.items():
+            if key in previous[1]:
+                engine = key[2]
+                busy[engine] = busy.get(engine, 0) + value - previous[1][key]
+        # The busiest engine represents load; independent engines can run simultaneously.
+        return min(100.0, max(100 * value / (now - previous[0]) / capacities[engine]
+                             for engine, value in busy.items())) if busy else None
 
     def _cpu_percent(self) -> float | None:
         lines = _read(self.proc_root / "stat").splitlines()
@@ -84,6 +148,12 @@ class ResourceReader:
                         frequencies.append(mhz)
         return sum(frequencies) / len(frequencies) if frequencies else None
 
+    def _cpu_max_mhz(self) -> float | None:
+        frequencies = [_number(_read(path), 10_000_000) for path in
+                       (self.sys_root / "devices/system/cpu").glob("cpu[0-9]*/cpufreq/cpuinfo_max_freq")]
+        valid = [value / 1000 for value in frequencies if value is not None and value > 0]
+        return sum(valid) / len(valid) if valid else None
+
     def _memory(self) -> tuple[int | None, int | None]:
         values = {}
         for line in _read(self.proc_root / "meminfo").splitlines():
@@ -103,28 +173,31 @@ class ResourceReader:
             return None, total
         return total - available, total
 
-    def _gpu(self) -> tuple[float | None, float | None]:
+    def _gpu(self) -> tuple[float | None, float | None, float | None]:
         if shutil.which("nvidia-smi") is None:
-            return None, None
+            return None, None, None
         try:
             result = subprocess.run(
-                ["nvidia-smi", "--query-gpu=clocks.current.graphics,utilization.gpu",
+                ["nvidia-smi", "--query-gpu=clocks.current.graphics,utilization.gpu,clocks.max.graphics",
                  "--format=csv,noheader,nounits", "--id=0"],
                 check=False, capture_output=True, text=True, timeout=2,
             )
         except (OSError, subprocess.TimeoutExpired):
-            return None, None
+            return None, None, None
         lines = result.stdout.strip().splitlines()
         if result.returncode != 0 or len(lines) != 1:
-            return None, None
+            return None, None, None
         fields = lines[0].split(",")
-        if len(fields) != 2:
-            return None, None
-        return _number(fields[0], 10_000), _number(fields[1], 100)
+        if len(fields) != 3:
+            return None, None, None
+        return _number(fields[0], 10_000), _number(fields[1], 100), _number(fields[2], 10_000)
 
     def read(self) -> ResourceMetrics:
         percent = self._cpu_percent()
         frequency = self._cpu_mhz()
         used, total = self._memory()
-        gpu_frequency, gpu_percent = self._gpu()
-        return ResourceMetrics(frequency, percent, gpu_frequency, gpu_percent, used, total)
+        gpu_frequency, gpu_percent, gpu_max = (
+            self.gpu_reader() if self.gpu_reader is not None else self._gpu()
+        )
+        return ResourceMetrics(frequency, percent, gpu_frequency, gpu_percent, used, total,
+                               self._cpu_max_mhz(), gpu_max, self._igpu_percent())

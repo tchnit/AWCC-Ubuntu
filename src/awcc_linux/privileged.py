@@ -13,6 +13,7 @@ from gi.repository import GLib
 
 from .profile_control import SAFE_PROFILES
 from .helper_integrity import helper_payload_reason
+from .profile_recovery import PLATFORM_TO_DAEMON
 
 
 HELPER_PATH = Path("/usr/libexec/awcc-profile-helper")
@@ -54,10 +55,11 @@ class ProfileClient:
         self,
         profile: str,
         callback: Callable[[ClientResult], None],
+        *, via_ppd: bool = False,
     ) -> bool:
         if self.busy:
             return False
-        if profile not in SAFE_PROFILES:
+        if profile not in (PLATFORM_TO_DAEMON if via_ppd else SAFE_PROFILES):
             callback(ClientResult(False, "Profile không được ứng dụng cho phép."))
             return False
         if not self.available:
@@ -68,25 +70,36 @@ class ProfileClient:
 
         def worker() -> None:
             try:
-                completed = subprocess.run(
-                    ["pkexec", str(self.helper_path), "set-profile", profile],
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    timeout=HELPER_TIMEOUT,
+                child = subprocess.Popen(
+                    ["pkexec", str(self.helper_path), "set-power-profile" if via_ppd else "set-profile", profile],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                    start_new_session=True,
                 )
-                result = self._parse_result(completed)
-            except subprocess.TimeoutExpired:
-                result = ClientResult(False, "Helper quá thời gian chờ; hãy kiểm tra profile hiện tại.")
+                try:
+                    output, errors = child.communicate(timeout=HELPER_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    # The helper owns recovery. Keep busy until its final result, without killing it.
+                    GLib.idle_add(callback, ClientResult(False, "Helper quá thời gian chờ; vẫn đang theo dõi phục hồi, chưa cho phép thao tác mới."))
+                    threading.Thread(target=observe, args=(child,), name="awcc-profile-recovery", daemon=True).start()
+                    return
+                result = self._parse_result(subprocess.CompletedProcess(child.args, child.returncode, output, errors), profile)
             except OSError as exc:
                 result = ClientResult(False, f"Không chạy được helper: {exc}")
+            GLib.idle_add(self._finish, callback, result)
+
+        def observe(child):
+            try:
+                output, errors = child.communicate()
+                result = self._parse_result(subprocess.CompletedProcess(child.args, child.returncode, output, errors), profile)
+            except OSError as exc:
+                result = ClientResult(False, f"Không đọc được kết quả phục hồi: {exc}")
             GLib.idle_add(self._finish, callback, result)
 
         threading.Thread(target=worker, name="awcc-profile-change", daemon=True).start()
         return True
 
     @staticmethod
-    def _parse_result(completed: subprocess.CompletedProcess[str]) -> ClientResult:
+    def _parse_result(completed: subprocess.CompletedProcess[str], requested: str | None = None) -> ClientResult:
         output = completed.stdout.strip()
         try:
             payload = json.loads(output)
@@ -97,6 +110,9 @@ class ProfileClient:
                 return ClientResult(False, "Yêu cầu xác thực đã bị hủy.")
             detail = completed.stderr.strip() or output or f"exit {completed.returncode}"
             return ClientResult(False, f"Helper trả kết quả không hợp lệ: {detail}")
+        if payload.get("ok") is True and requested is not None and (
+                payload.get("requested") != requested or payload.get("final") != requested):
+            return ClientResult(False, "Helper xác nhận sai profile; hãy kiểm tra trạng thái hiện tại.")
         return ClientResult(
             completed.returncode == 0 and payload.get("ok") is True,
             "Profile đã được đổi và giữ ổn định."

@@ -13,6 +13,8 @@ from typing import Callable
 PLATFORM_TO_DAEMON = {"low-power": "power-saver", "balanced": "balanced", "performance": "performance"}
 DAEMON_TO_PLATFORM = {value: key for key, value in PLATFORM_TO_DAEMON.items()}
 VERIFICATION_DELAYS = (0.0, 0.4, 0.6, 1.0)
+# Performance transitions on the test machine have taken about 28 seconds.
+PROFILE_SET_TIMEOUT = 60
 SINGLETON = Path("/run/awcc-x17r1-native-boost.lock")
 
 
@@ -53,7 +55,7 @@ def restore_daemon(daemon: str, platform: str, reader: Callable,
                    run: Callable = subprocess.run, sleep: Callable = time.sleep) -> tuple[bool, str | None]:
     def attempt(target: str, physical: str) -> tuple[bool, str | None]:
         try:
-            run(["powerprofilesctl", "set", target], capture_output=True, text=True, timeout=20, check=False)
+            run(["powerprofilesctl", "set", target], capture_output=True, text=True, timeout=PROFILE_SET_TIMEOUT, check=False)
         except subprocess.TimeoutExpired:
             # The D-Bus request may have completed even when the CLI timed out.
             pass
