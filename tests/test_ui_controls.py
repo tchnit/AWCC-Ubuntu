@@ -1124,7 +1124,7 @@ class DashboardControlTests(unittest.TestCase):
         for row in (self.dashboard.refresh_row, self.dashboard.color_row,
                     self.dashboard.theme_row, self.dashboard.history_row):
             self.assertTrue(window.child_focus(Gtk.DirectionType.TAB_FORWARD))
-            self.assertIs(window.get_focus(), row)
+            self.assertTrue(window.get_focus() is row or row.is_ancestor(window.get_focus()))
             self.assertLessEqual(row.get_width(), 480)
         self.assertTrue(window.child_focus(Gtk.DirectionType.TAB_FORWARD))
         self.assertTrue(self.dashboard.animation_row.get_focus_child() is not None

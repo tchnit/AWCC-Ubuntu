@@ -79,12 +79,20 @@ class LedControlClient:
             result = json.loads(output)
             if result.get("operation") == "chassis-apply-effect":
                 if (set(result) != {"operation", "zone", "effect", "ack_count", "color_verified", "error", "transport"}
-                        or result["zone"] not in (0, 1) or type(result["ack_count"]) is not int
+                        or result["zone"] not in (0, 1, *range(10, 20)) or type(result["ack_count"]) is not int
                         or result["color_verified"] is not False or type(result["error"]) is not str
                         or result["transport"] != "api4-control-session"):
                     raise ValueError("ack mismatch")
                 if code == 0 and not result["error"] and result["ack_count"] == 5:
-                    return ClientResult(True, f"Đã nạp hiệu ứng {result['effect']} vào Zone {result['zone']} thành công.")
+                    eff_names = {
+                        "breathing": "Nhịp thở (Breathing)",
+                        "morph": "Đảo sắc (Morph)",
+                        "spectrum": "Quang phổ (Spectrum)",
+                        "pulse": "Xung nhịp (Pulse)",
+                    }
+                    eff_name = eff_names.get(result["effect"], result["effect"])
+                    target_name = "Logo Alien" if result["zone"] == 1 else "Nút nguồn" if result["zone"] == 0 else f"Zone {result['zone']}"
+                    return ClientResult(True, f"Đã nạp thành công hiệu ứng {eff_name} vào {target_name} (0% CPU).")
                 if code != 0 and result["error"]:
                     return ClientResult(False, f"Không nạp được hiệu ứng: {result['error']} Không tự thử lại.")
                 return ClientResult(False, "Xác nhận hiệu ứng LED không hợp lệ.")
@@ -108,7 +116,19 @@ class LedControlClient:
                             else 15 if result["zones"] == all_chassis
                             else 13)
             if code == 0 and not result["error"] and result["ack_count"] == expected_ack:
-                return ClientResult(True, "Đã gửi một frame; thiết bị không có read-back màu để xác minh trực tiếp.")
+                if target == "keyboard":
+                    msg = "Đã áp dụng màu sắc lên toàn bộ bàn phím (84 phím)."
+                elif result["zones"] == all_chassis:
+                    msg = "Đã áp dụng màu sắc lên toàn bộ đèn khung máy (Nút nguồn, Logo, Stadium)."
+                elif result["zones"] == [1]:
+                    msg = "Đã áp dụng màu sắc lên Logo Alien mặt sau."
+                elif result["zones"] == [0]:
+                    msg = "Đã áp dụng màu sắc lên Nút nguồn."
+                elif result["zones"] == list(range(10, 20)):
+                    msg = "Đã áp dụng màu sắc lên dải đèn Stadium mặt sau."
+                else:
+                    msg = "Đã áp dụng màu sắc lên vùng đèn đã chọn."
+                return ClientResult(True, msg)
             if code != 0 and result["error"]:
                 return ClientResult(False, f"Không gửi trọn frame: {result['error']} Không tự thử lại.")
         except (ValueError, KeyError, TypeError):

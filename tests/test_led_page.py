@@ -452,6 +452,7 @@ class LedPageTests(unittest.TestCase):
 
         client = FakeClient()
         page = LedPage(self.store, client)
+        page.auto_apply_switch.set_active(False)
         page.apply_all_button.emit("clicked")
         self.assertIsNotNone(client.requested_all)
         kb, ch = client.requested_all

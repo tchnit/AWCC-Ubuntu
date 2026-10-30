@@ -640,6 +640,7 @@ class LedPage(Gtk.Box):
             subtitle="Chạy hiệu ứng Nhịp thở / Chuyển sắc trên chip x17 R1 (0% CPU, volatile RAM slot FFFF)",
         )
         self.effect_button = Gtk.Button(label="Nạp hiệu ứng", valign=Gtk.Align.CENTER)
+        self.effect_button.add_css_class("suggested-action")
         self.effect_button.update_property(
             [Gtk.AccessibleProperty.LABEL], ["Nạp hiệu ứng động phần cứng độc lập vào chip LED x17 R1"])
         self.effect_button.connect("clicked", self._apply_hardware_effect)
@@ -856,13 +857,13 @@ class LedPage(Gtk.Box):
             self.hardware_button.set_sensitive(region_reason is None)
             self.hardware_button.set_tooltip_text(region_reason or f"Gửi đúng một frame cho vùng {self.region}.")
 
-        can_effect = (ch_reason is None and self._anim_effect_idx > 0)
+        can_effect = (ch_reason is None)
         if hasattr(self, "effect_button"):
             self.effect_button.set_sensitive(can_effect)
+            eff_label = "Nhịp thở (Breathing)" if self._anim_effect_idx == 0 else self.effect_model.get_string(self._anim_effect_idx)
             effect_tip = (
                 ch_reason if ch_reason
-                else "Chọn một hiệu ứng động (Nhịp thở, Đảo sắc...) để nạp vào chip phần cứng." if self._anim_effect_idx == 0
-                else "Nạp hiệu ứng phần cứng chạy độc lập trên chip x17 R1 (0% CPU)."
+                else f"Nạp hiệu ứng {eff_label} chạy độc lập trên chip x17 R1 (0% CPU)."
             )
             self.effect_button.set_tooltip_text(effect_tip)
 
@@ -888,7 +889,16 @@ class LedPage(Gtk.Box):
     def _apply_hardware_effect(self, *_):
         if self.led_client.busy:
             return
+        if self._anim_effect_idx == 0:
+            self._anim_effect_idx = 2
+            if hasattr(self, "effect_combo"):
+                self.effect_combo.set_selected(2)
+            if hasattr(self, "anim_switch"):
+                self.anim_switch.set_active(True)
+            self._start_animation()
+
         effect_map = {
+            0: ("breathing", 80),
             1: ("morph", 100),       # Rainbow Wave -> Morph
             2: ("breathing", 80),     # Breathing
             3: ("spectrum", 120),     # Spectrum Cycle
@@ -907,7 +917,8 @@ class LedPage(Gtk.Box):
             self.hardware_button.set_sensitive(False)
         if hasattr(self, "effect_button"):
             self.effect_button.set_sensitive(False)
-        self.hardware_status.set_text(f"Đang nạp hiệu ứng {effect_type} vào phần cứng (Zone {zone})…")
+        eff_title = self.effect_model.get_string(self._anim_effect_idx) if hasattr(self, "effect_model") else effect_type
+        self.hardware_status.set_text(f"Đang nạp hiệu ứng {eff_title} vào chip phần cứng…")
         if not self.led_client.request_effect(zone, effect_type, color, color_b, tempo, self._hardware_finished):
             self._sync_hardware_control()
 
@@ -938,6 +949,10 @@ class LedPage(Gtk.Box):
         if self.led_client.busy:
             self._pending_auto_apply = True
             return
+        if self._anim_effect_idx > 0:
+            if not self.led_client.unavailable_reason("chassis"):
+                self._apply_hardware_effect()
+                return
         if all_zones or self.region == "all":
             if self.led_client.unavailable_reason("keyboard") or self.led_client.unavailable_reason("chassis"):
                 return
@@ -1159,6 +1174,8 @@ class LedPage(Gtk.Box):
             self._start_animation()
         if hasattr(self, "effect_button"):
             self._sync_hardware_control()
+        if not self._syncing_editor:
+            self._auto_apply_if_enabled(all_zones=True)
 
     def _anim_speed_changed(self, scale):
         self._anim_speed = scale.get_value()

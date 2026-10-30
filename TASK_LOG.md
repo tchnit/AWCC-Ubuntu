@@ -1805,3 +1805,11 @@ helper.
   3. Added comprehensive unit tests in `tests/test_led_page.py` covering `auto_apply_switch` behavior, multi-zone dispatches, and toggle off states.
   4. Ran full no-write regression test suite: 626/626 tests passed in 47.224s.
   5. Reinstalled user desktop package with `./tools/install-desktop.sh`. Production fan gate remains strictly closed.
+
+- 2026-10-30: Fixed Hardware Effect Sensitivity and Auto-Upload Wiring:
+  1. Resolved issue where 'Nạp hiệu ứng' button was disabled in the UI when `_anim_effect_idx == 0`:
+     - Made `effect_button` permanently sensitive whenever `ch_reason is None` (with `suggested-action` styling).
+     - Clicking 'Nạp hiệu ứng' from static mode now automatically selects Breathing mode, starts simulation, and uploads the effect to hardware.
+  2. Wired `_effect_mode_changed` to `_auto_apply_if_enabled(all_zones=True)`: selecting any effect from the dropdown directly uploads the dynamic effect to hardware when auto-apply is ON.
+  3. Replaced vague status strings ('Đã gửi một frame...') with clear, definitive feedback ('Đã nạp thành công hiệu ứng...', 'Đã áp dụng màu sắc lên toàn bộ...').
+  4. Full test suite passed (626/626). Desktop wheel reinstalled with `./tools/install-desktop.sh`.
