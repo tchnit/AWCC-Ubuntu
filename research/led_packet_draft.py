@@ -20,8 +20,10 @@ def static_color_packet(zone, rgb):
     return bytes(packet)
 
 
-def volatile_logo_morph_packets():
+def volatile_logo_morph_packets(zone=1):
     """Fixed API-v4 red/blue morph in volatile slot FFFF; offline bytes only."""
+    if zone not in (0, 1):
+        raise ValueError("Only verified power (0) and logo (1) zones are allowed.")
     def padded(values):
         return bytes(values) + bytes(34 - len(values))
 
@@ -31,7 +33,11 @@ def volatile_logo_morph_packets():
     return (
         padded((0, 3, 0x21, 0, 4, 0xFF, 0xFF)),
         padded((0, 3, 0x21, 0, 1, 0xFF, 0xFF)),
-        padded((0, 3, 0x23, 1, 0, 1, 1)),
+        padded((0, 3, 0x23, 1, 0, zone, 1)),
         padded((0, 3, 0x24, *actions)),
         padded((0, 3, 0x21, 0, 3, 0xFF, 0xFF)),
     )
+
+
+def volatile_power_morph_packets():
+    return volatile_logo_morph_packets(zone=0)

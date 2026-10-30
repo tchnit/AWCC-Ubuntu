@@ -22,6 +22,7 @@ RGB_COMMAND = "test-api4-front-logo-rgb-2s-violet-fallback"
 STADIUM_COMMAND = "test-api4-stadium-10-19-red-sweep-violet-logo-fallback"
 STADIUM_PALETTE_COMMAND = "test-api4-stadium-10-19-fixed-palette"
 LOGO_MORPH_COMMAND = "test-api4-logo-red-blue-morph-no-recovery"
+POWER_MORPH_COMMAND = "test-api4-power-red-blue-morph-no-recovery"
 APPLY_COMMAND = "apply-chassis-frame"
 CYAN = (32, 96, 128)
 VIOLET = (96, 64, 128)
@@ -60,8 +61,10 @@ def control_packet(kind):
     return bytes((0, 3, 0x21, 0, kind, 0xff, 0xff)) + bytes(27)
 
 
-def logo_morph_packets():
-    """Fixed volatile API-v4 logo morph; no save/default/startup opcode."""
+def logo_morph_packets(zone=1):
+    """Fixed volatile API-v4 morph; no save/default/startup opcode."""
+    if zone not in (0, 1):
+        raise ValueError("Only verified power (0) and logo (1) zones are allowed.")
     def padded(values):
         return bytes(values) + bytes(34 - len(values))
 
@@ -72,10 +75,15 @@ def logo_morph_packets():
     return (
         control_packet(4),
         control_packet(1),
-        padded((0, 3, 0x23, 1, 0, 1, 1)),
+        padded((0, 3, 0x23, 1, 0, zone, 1)),
         padded((0, 3, 0x24, *actions)),
         control_packet(3),
     )
+
+
+def power_morph_packets():
+    return logo_morph_packets(zone=0)
+
 
 
 def protected_fd(path, flags, mode=0o600):
@@ -210,6 +218,14 @@ class ChassisPort:
     def set_logo_morph(self, deadline):
         acknowledgements = []
         for report in logo_morph_packets():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("LED morph deadline exceeded.")
+            acknowledgements.append(self.send_control_output(report))
+        return acknowledgements
+
+    def set_power_morph(self, deadline):
+        acknowledgements = []
+        for report in power_morph_packets():
             if time.monotonic() >= deadline:
                 raise RuntimeError("LED morph deadline exceeded.")
             acknowledgements.append(self.send_control_output(report))
@@ -465,12 +481,26 @@ def api4_logo_morph_trial(port, monotonic=time.monotonic):
     return result
 
 
+def api4_power_morph_trial(port, monotonic=time.monotonic):
+    result = dict(operation="led-api4-power-red-blue-morph", target=0,
+                  ack_count=0, effect_verified=False, recovery_requested=False,
+                  persistence_requested=False, error="")
+    try:
+        status = port.status()
+        if status["status_code"] == 34:
+            raise RuntimeError("Controller reports API v4 busy status 34.")
+        result["ack_count"] = len(port.set_power_morph(monotonic() + 5))
+    except (Exception, KeyboardInterrupt) as exc:
+        result["error"] = str(exc) or type(exc).__name__
+    return result
+
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if os.geteuid() != 0 or args not in (["check"], [COMMAND], [CONTROL_OUTPUT_COMMAND],
                                          [SESSION_COMMAND], [POWER_COMMAND], [RGB_COMMAND],
                                          [STADIUM_COMMAND], [STADIUM_PALETTE_COMMAND],
-                                         [LOGO_MORPH_COMMAND], [APPLY_COMMAND]):
+                                         [LOGO_MORPH_COMMAND], [POWER_MORPH_COMMAND], [APPLY_COMMAND]):
         return 64
     lock = None
     port = None
@@ -486,7 +516,7 @@ def main(argv=None):
             result = dict(operation="led-preflight", hardware_writes=False, mapping_verified=False)
         else:
             def interrupted(_number, _frame):
-                if args in ([APPLY_COMMAND], [LOGO_MORPH_COMMAND]):
+                if args in ([APPLY_COMMAND], [LOGO_MORPH_COMMAND], [POWER_MORPH_COMMAND]):
                     raise RuntimeError("Interrupted; automatic recovery was not requested.")
                 raise RuntimeError("Interrupted; attempting violet fallback.")
             def emit(event):
@@ -499,6 +529,9 @@ def main(argv=None):
                 signal.signal(number, interrupted)
             if args == [LOGO_MORPH_COMMAND]:
                 result = api4_logo_morph_trial(port)
+                result["transport"] = "api4-control-session"
+            elif args == [POWER_MORPH_COMMAND]:
+                result = api4_power_morph_trial(port)
                 result["transport"] = "api4-control-session"
             elif args == [APPLY_COMMAND]:
                 result = apply_frame(port, colors)

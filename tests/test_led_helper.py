@@ -141,6 +141,19 @@ class LedHelperTests(unittest.TestCase):
         self.assertEqual(controls, (4, 1, 3))
         self.assertTrue({2, 5, 6, 7}.isdisjoint(controls))
 
+    def test_fixed_power_morph_packets_are_volatile_and_exact_for_zone_zero(self):
+        reports = helper.power_morph_packets()
+        self.assertEqual(len(reports), 5)
+        self.assertTrue(all(len(report) == 34 for report in reports))
+        self.assertEqual(reports[2][:7], bytes.fromhex("00 03 23 01 00 00 01"))
+        self.assertEqual(
+            reports[3][:19],
+            bytes.fromhex("00 03 24 02 07 cf 00 64 ff 00 00 02 07 cf 00 64 00 00 ff"),
+        )
+        controls = tuple(report[4] for report in reports if report[2] == 0x21)
+        self.assertEqual(controls, (4, 1, 3))
+        self.assertTrue({2, 5, 6, 7}.isdisjoint(controls))
+
     def test_logo_morph_trial_sends_five_reports_once_without_recovery(self):
         port = Mock()
         port.status.return_value = {"status_code": 33}
@@ -157,6 +170,25 @@ class LedHelperTests(unittest.TestCase):
         result = helper.api4_logo_morph_trial(port)
         self.assertIn("busy", result["error"])
         port.set_logo_morph.assert_not_called()
+
+    def test_power_morph_trial_sends_five_reports_once_without_recovery(self):
+        port = Mock()
+        port.status.return_value = {"status_code": 33}
+        port.set_power_morph.return_value = [{}] * 5
+        result = helper.api4_power_morph_trial(port, monotonic=Mock(return_value=1))
+        port.set_power_morph.assert_called_once_with(6)
+        self.assertEqual(result["operation"], "led-api4-power-red-blue-morph")
+        self.assertEqual(result["target"], 0)
+        self.assertEqual(result["ack_count"], 5)
+        self.assertFalse(result["effect_verified"])
+        self.assertFalse(result["recovery_requested"])
+        self.assertFalse(result["persistence_requested"])
+
+        port.reset_mock()
+        port.status.return_value = {"status_code": 34}
+        result = helper.api4_power_morph_trial(port)
+        self.assertIn("busy", result["error"])
+        port.set_power_morph.assert_not_called()
 
     def test_api4_busy_status_never_writes_and_failure_still_falls_back(self):
         port = Mock()
@@ -284,6 +316,13 @@ class LedHelperTests(unittest.TestCase):
             trial.assert_called_once()
             self.assertEqual(result["transport"], "api4-control-session")
 
+    def test_power_morph_command_dispatches_only_fixed_trial(self):
+        result = {"error": ""}
+        with patch.object(helper.os,"geteuid",return_value=0), patch.object(helper,"protected_fd",return_value=123), patch.object(helper.os,"close"), patch.object(helper.fcntl,"flock"), patch.object(helper,"ChassisPort"), patch.object(helper,"api4_power_morph_trial",return_value=result) as trial, patch.object(helper.signal,"signal"), patch("builtins.print"):
+            self.assertEqual(helper.main([helper.POWER_MORPH_COMMAND]), 0)
+            trial.assert_called_once()
+            self.assertEqual(result["transport"], "api4-control-session")
+
     def test_initial_failure_interrupt_and_broken_log_still_attempt_fallback(self):
         for failure in (OSError("write failed"), KeyboardInterrupt()):
             port = Mock()
@@ -310,7 +349,8 @@ class LedHelperTests(unittest.TestCase):
                          [helper.POWER_COMMAND,"extra"],
                          [helper.RGB_COMMAND,"extra"], [helper.STADIUM_COMMAND,"extra"],
                          [helper.STADIUM_PALETTE_COMMAND,"extra"],
-                         [helper.LOGO_MORPH_COMMAND,"extra"]):
+                         [helper.LOGO_MORPH_COMMAND,"extra"],
+                         [helper.POWER_MORPH_COMMAND,"extra"]):
                 self.assertEqual(helper.main(args), 64)
             port.assert_not_called()
         with patch.object(helper.os, "geteuid", return_value=1000), patch.object(helper, "ChassisPort") as port:

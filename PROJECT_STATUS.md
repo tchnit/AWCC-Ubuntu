@@ -3,6 +3,22 @@
 AI handoff for the current LED evidence and safety boundary:
 `docs/AI_HANDOFF_LED_2026-10-30.md`.
 
+## Native Firmware Effects (API-v4) Engine Completed (Phase 4) — 2026-10-30
+
+Phase 4 of the LED roadmap is implemented, tested, and documented:
+1. Reverse-engineered vendor action record builder at VA `0x18000522d` and opcode table at `0x180027598` from `LightFX.dll`:
+   - Action record format: `[type, phase, opcode, 0x00, tempo, R, G, B]`.
+   - Opcodes: Static (`0xD0`), Pulse (`0xDC`), Morph (`0xCF`), Breathe (`0xDC`), Spectrum (`0x82`), Rainbow (`0xAC`).
+2. Created autonomous hardware effect encoder in `src/awcc_linux/led_effects.py`:
+   - Enforces volatile RAM slot `0xFFFF` only; strictly excludes EEPROM (`0x0061`), save (`0x02`), startup (`0x07`), and default (`0x06`).
+   - Generates exact 5-report sequence (34 bytes each) for autonomous chip execution without host CPU streaming.
+   - Built convenience builders: `build_morph_packets()`, `build_breathing_packets()`, `build_spectrum_packets()`, and `build_pulse_packets()`.
+3. Extended `src/awcc_linux/led_helper.py` and `research/led_packet_draft.py` with `POWER_MORPH_COMMAND = "test-api4-power-red-blue-morph-no-recovery"` and `power_morph_packets()`.
+4. Added 9 unit tests in `tests/test_led_effects.py` plus helper regression tests. Full no-write test suite passes 616/616 in 44.364s.
+5. Executed operator-approved bounded hardware trial `test-api4-power-red-blue-morph-no-recovery` (backup: `/var/backups/awcc-led-helper.cTW0hw`, installed hash: `c4bb3937...`): exit 0, ack_count 5, target 0, transport `api4-control-session`, zero kernel faults. Awaiting operator visual confirmation.
+6. Documented architecture in `docs/LED_NATIVE_FIRMWARE_EFFECTS_2026-10-30.md`. Production fan gate remains strictly closed.
+
+
 ## Power/Thermal Profile Lighting Sync (Phase 3) Implemented — 2026-10-30
 
 Phase 3 of the LED roadmap is implemented and verified:

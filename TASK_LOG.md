@@ -1734,3 +1734,20 @@ helper.
   4. Wired `ui.py` to synchronize switch state with `settings.json`, and invoke `apply_profile_lighting` dynamically when the active thermal profile changes or when telemetry snapshots update.
   5. Added regression unit tests across `tests/test_settings.py`, `tests/test_led_page.py`, and `tests/test_ui_controls.py`.
   6. Reinstalled desktop package via `./tools/install-desktop.sh`. Full required no-write suite passed 603/603 in 48.015s. Production fan gate remains closed; no hardware writes or unprivileged mutations were performed.
+
+- 2026-10-30: Completed Phase 4 Native Firmware Effects (API-v4 Autonomous Hardware Effects Engine):
+  1. Reverse-engineered opcode lookup table at VA `0x180027598` and action record builder at `0x18000522d` from vendor `LightFX.dll` (AlienFX Tools v9.1.0.1).
+  2. Decoded action record format: `[type, phase_len, opcode, 0x00, tempo, R, G, B]` with opcodes: Static (`0xD0`), Pulse (`0xDC`), Morph (`0xCF`), Breathe (`0xDC`), Spectrum (`0x82`), Rainbow (`0xAC`).
+  3. Implemented `src/awcc_linux/led_effects.py` containing complete API-v4 encoder: `Api4EffectType`, `encode_action()`, `build_volatile_session_packets()`, `build_morph_packets()`, `build_breathing_packets()`, `build_spectrum_packets()`, and `build_pulse_packets()`.
+  4. Enforced strict volatile RAM slot `0xFFFF` safety invariants: strictly excludes EEPROM (`0x0061`), save (`0x02`), startup (`0x07`), and default (`0x06`) opcodes.
+  5. Extended `src/awcc_linux/led_helper.py` and `research/led_packet_draft.py` with `POWER_MORPH_COMMAND = "test-api4-power-red-blue-morph-no-recovery"` and `power_morph_packets()`.
+  6. Added 9 unit tests in `tests/test_led_effects.py` validating 34-byte packet lengths, slot 0xFFFF, allowed opcodes, and boundary assertions.
+  7. Documented complete architecture in `docs/LED_NATIVE_FIRMWARE_EFFECTS_2026-10-30.md`.
+  8. Reinstalled unprivileged desktop package via `./tools/install-desktop.sh`. Full required no-write test suite passed 616/616 in 44.364s. Production fan gate remains closed.
+
+- 2026-10-30: Executed operator-approved bounded hardware trial for volatile red/blue Morph on Power Button (Zone 0):
+  1. Operator explicitly approved trial ('đồng ý') after reviewing the 5-report volatile scope and recovery plan.
+  2. Reinstalled root helper via `pkexec ./tools/install-led-helper.sh` with automatic backup at `/var/backups/awcc-led-helper.cTW0hw`; installed and source module SHA-256 matched `c4bb39376e094c86110239eeca9ecc570417e955d88d5b3f476974b4d80f7396`.
+  3. Preflight check passed with exit 0 (`hardware_writes: false, mapping_verified: false`).
+  4. Executed `pkexec /usr/libexec/awcc-led-helper test-api4-power-red-blue-morph-no-recovery` exactly once: exit 0, target 0, ack_count 5, transport `api4-control-session`, empty error, effect_verified=false, recovery_requested=false, persistence_requested=false.
+  5. Kernel journal confirmed clean execution with zero USB/HID errors. Awaiting operator visual confirmation that the Alien Head Power Button is physically morphing red ↔ blue.
