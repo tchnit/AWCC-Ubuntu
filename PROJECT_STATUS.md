@@ -3,6 +3,39 @@
 AI handoff for the current LED evidence and safety boundary:
 `docs/AI_HANDOFF_LED_2026-10-30.md`.
 
+## Separation of Hardware Autonomous Effects and Software Dynamic Animation — 2026-10-30
+
+Cleanly organized and separated LED controls into distinct, dedicated preference groups on the LED tab:
+1. **General Hardware AlienFX Controls (`hardware`)**:
+   - `auto_apply_switch`: Automatic sync to real LEDs on color/swatch/preset change.
+   - `apply_all_button` ("Áp dụng tất cả"): Coordinated write across all 84 keyboard keys and 12 chassis zones.
+   - `hardware_button` ("Gửi vùng chọn"): Single-frame write to the selected region on volatile RAM.
+   - Real-time helper and hardware status banner.
+2. **Hardware Autonomous Effects (`hw_effects_group`)**:
+   - Runs directly on the Alienware x17 R1 microcontroller chip (`187c:0550`, API-v4, volatile RAM slot `0xFFFF`, 0.0% CPU overhead).
+   - Mode selector (`hw_effect_combo`):
+     - `Nhịp thở (Breathing - Đơn sắc)`
+     - `Đảo sắc 2 màu (Morph - Chuyển dần A sang B)`
+     - `Vòng lặp quang phổ (Spectrum Cycle - Toàn dải màu)`
+     - `Xung nhịp (Pulse - Nhấp nháy năng động)`
+   - Hardware target selector (`hw_zone_combo`): Logo Alien (Zone 1 - verified autonomous morphing) and Power Button (Zone 0).
+   - Secondary color picker (`hw_color_b_row`): Dynamically revealed when Morph is selected, allowing custom color B for two-color gradient morphing.
+   - Hardware tempo selector (`hw_tempo_combo`): Tiêu chuẩn (100ms), Nhanh (60ms), Chậm (150ms).
+   - Direct hardware upload button (`effect_button` - "Nạp vào chip").
+   - Dedicated hardware effect status indicator (`hw_effect_status`).
+3. **Software Dynamic Animation (`effects_group`)**:
+   - Real-time 20 FPS dynamic spatial simulations calculated across all 85 keys and 10 stadium segments.
+   - Mode selector (`effect_combo`): Tĩnh (Static), Sóng cầu vồng (Rainbow Wave), Nhịp thở (Breathing), Đảo sắc quang phổ (Spectrum Cycle), Mắt thần quét ngang (Knight Rider), Sóng lan tỏa (Radial Ripple).
+   - Speed scale (`speed_scale`: 0.5x – 3.0x).
+   - Direction selector (`direction_combo`): Left to Right, Right to Left, Clockwise, Counter-Clockwise.
+   - Visual simulation toggle (`anim_switch`: 20 FPS preview).
+   - Instant hardware synchronization button (`anim_sync_button` - "Ghi frame hiện tại"): captures instantaneous animation frame snapshot and flashes to all 84 keys and 12 chassis zones.
+4. **Validation & Test Coverage**:
+   - Added 3 new regression tests in `tests/test_led_page.py`.
+   - Full test suite: **629/629 tests passed** in 59.7s.
+   - Desktop wheel rebuilt and installed via `./tools/install-desktop.sh`.
+   - Production fan gate strictly closed.
+
 ## Complete LED Direct Control & Hardware Synchronization (Ready to Use) — 2026-10-30
 
 The LED tab is fully completed and transitioned from preview-only mode to direct hardware AlienFX control:

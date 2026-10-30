@@ -7,7 +7,8 @@ from unittest.mock import patch
 from awcc_linux.led_page import (Adw, BABC_KEY_IDS, DYNAMIC_EFFECTS, EFFECT_DIRECTIONS,
                                  Gdk, Gtk, LedPage, KEYBOARD_GLYPHS,
                                  KEYBOARD_FUNCTIONS, KEYBOARD_ICONS, KEYBOARD_ROWS,
-                                 KEYBOARD_SUBLEGENDS, STADIUM_LAYOUT)
+                                 KEYBOARD_SUBLEGENDS, STADIUM_LAYOUT,
+                                 HARDWARE_EFFECT_NAMES, HARDWARE_ZONES, HARDWARE_TEMPOS)
 from awcc_linux.led_draft import LedDraftStore
 
 Gtk.init_check()
@@ -520,5 +521,89 @@ class LedPageTests(unittest.TestCase):
         client.calls.clear()
         page._swatch_clicked(None, "#00FF00")
         self.assertEqual(len(client.calls), 0)
+
+        page.close()
+
+    def test_hardware_effects_group_models_and_morph_visibility(self):
+        self.assertEqual(self.page.hw_effect_combo.get_selected(), 0)
+        self.assertEqual(self.page.hw_effect_model.get_n_items(), len(HARDWARE_EFFECT_NAMES))
+        for i, name in enumerate(HARDWARE_EFFECT_NAMES):
+            self.assertEqual(self.page.hw_effect_model.get_string(i), name)
+
+        self.assertEqual(self.page.hw_zone_model.get_n_items(), len(HARDWARE_ZONES))
+        self.assertEqual(self.page.hw_tempo_model.get_n_items(), len(HARDWARE_TEMPOS))
+
+        # Breathing (0) has morph color B row hidden
+        self.assertFalse(self.page.hw_color_b_row.get_visible())
+
+        # Selecting Morph (1) makes color B row visible
+        self.page.hw_effect_combo.set_selected(1)
+        self.assertTrue(self.page.hw_color_b_row.get_visible())
+
+        # Switching back to Breathing (0) hides color B row
+        self.page.hw_effect_combo.set_selected(0)
+        self.assertFalse(self.page.hw_color_b_row.get_visible())
+
+    def test_hardware_effect_dispatch_parameters(self):
+        class FakeClient:
+            def __init__(self):
+                self.busy = False
+                self.closed = False
+                self.calls = []
+
+            def unavailable_reason(self, _target):
+                return None
+
+            def request_effect(self, zone, eff, c, cb, tempo, callback):
+                self.calls.append(("request_effect", zone, eff, c, cb, tempo))
+                return True
+
+            def close(self):
+                self.closed = True
+
+        client = FakeClient()
+        page = LedPage(self.store, client)
+
+        # Configure Morph on Zone 0 (power) with fast tempo (60ms) and custom color B
+        page.hw_effect_combo.set_selected(1)  # Morph
+        page.hw_zone_combo.set_selected(1)    # Zone 0 (power)
+        page.hw_tempo_combo.set_selected(1)   # Nhanh (60ms)
+        page.hw_color_b_entry.set_text("#FF00FF")
+
+        page.effect_button.emit("clicked")
+        self.assertEqual(len(client.calls), 1)
+        action, zone, eff, color, color_b, tempo = client.calls[0]
+        self.assertEqual(action, "request_effect")
+        self.assertEqual(zone, 0)
+        self.assertEqual(eff, "morph")
+        self.assertEqual(tempo, 60)
+        self.assertEqual(color_b, [round(255 * 80 / 100), 0, round(255 * 80 / 100)])
+
+        page.close()
+
+    def test_software_effects_sync_button_dispatches_all_hardware(self):
+        class FakeClient:
+            def __init__(self):
+                self.busy = False
+                self.closed = False
+                self.calls = []
+
+            def unavailable_reason(self, _target):
+                return None
+
+            def request_all(self, kb, ch, callback):
+                self.calls.append(("request_all", kb, ch))
+                return True
+
+            def close(self):
+                self.closed = True
+
+        client = FakeClient()
+        page = LedPage(self.store, client)
+
+        self.assertTrue(page.anim_sync_button.get_sensitive())
+        page.anim_sync_button.emit("clicked")
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(client.calls[0][0], "request_all")
 
         page.close()

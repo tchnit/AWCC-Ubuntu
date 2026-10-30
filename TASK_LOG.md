@@ -1813,3 +1813,20 @@ helper.
   2. Wired `_effect_mode_changed` to `_auto_apply_if_enabled(all_zones=True)`: selecting any effect from the dropdown directly uploads the dynamic effect to hardware when auto-apply is ON.
   3. Replaced vague status strings ('Đã gửi một frame...') with clear, definitive feedback ('Đã nạp thành công hiệu ứng...', 'Đã áp dụng màu sắc lên toàn bộ...').
   4. Full test suite passed (626/626). Desktop wheel reinstalled with `./tools/install-desktop.sh`.
+
+- 2026-10-30: Cleanly Separated Hardware Autonomous Effects from Software Dynamic Animation:
+  1. Resolved user feedback regarding confusion between chip-level hardware effects and real-time software animation.
+  2. Created dedicated PreferencesGroup "Hiệu ứng phần cứng vi điều khiển (Hardware Effects)":
+     - Exposes genuine API-v4 autonomous firmware effects: Nhịp thở (Breathing), Đảo sắc 2 màu (Morph), Vòng lặp quang phổ (Spectrum Cycle), Xung nhịp (Pulse).
+     - Hardware zone selector: Logo Alien (Zone 1) and Power Button (Zone 0).
+     - Color B row (`hw_color_b_row`): dynamically reveals when Morph is selected, allowing custom secondary gradient color for two-color hardware morphing.
+     - Tempo selector: Tiêu chuẩn (100ms), Nhanh (60ms), Chậm (150ms).
+     - Prominent action button: 'Nạp vào chip' (`effect_button` with `suggested-action` styling), writing directly to volatile RAM slot 0xFFFF (0.0% CPU usage).
+     - Dedicated status label for chip responses (`hw_effect_status`).
+  3. Created dedicated PreferencesGroup "Hiệu ứng phần mềm toàn máy (Software Animation)":
+     - Exposes full-laptop 20 FPS dynamic animations calculated across 85 keys and 10 stadium segments (Rainbow Wave, Knight Rider, Radial Ripple, Software Breathing, Software Spectrum).
+     - Speed slider (0.5x – 3.0x), movement direction dropdown, and simulation toggle switch.
+     - Coordinated snapshot sync button: 'Ghi frame hiện tại' (`anim_sync_button`), capturing real-time animation state and flashing to all 84 keys and 12 chassis zones.
+  4. Kept "Điều khiển hệ thống đèn phần cứng (AlienFX)" focused on core lighting control: auto-apply switch, apply all zones button, and single zone frame button.
+  5. Added 3 new unit tests in `tests/test_led_page.py`. Full test suite passed 629/629 tests in 59.7s.
+  6. Reinstalled desktop package via `./tools/install-desktop.sh` and launched updated desktop application in user GUI session. Production fan gate strictly closed.
