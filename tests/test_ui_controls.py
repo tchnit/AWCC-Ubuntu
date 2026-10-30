@@ -1119,6 +1119,8 @@ class DashboardControlTests(unittest.TestCase):
         loop = GLib.MainLoop()
         GLib.timeout_add(200, lambda: loop.quit() or False)
         loop.run()
+        while GLib.MainContext.default().iteration(False):
+            pass
         self.assertEqual(window.get_width(), 480)
         window.set_focus(None)
         for row in (self.dashboard.refresh_row, self.dashboard.color_row,
