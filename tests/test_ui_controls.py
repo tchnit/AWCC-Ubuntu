@@ -124,6 +124,31 @@ class DashboardControlTests(unittest.TestCase):
         self.power.set_platform_profile.assert_not_called()
         self.max_speed.request.assert_not_called()
 
+    def test_led_profile_lighting_sync_round_trip_and_render(self):
+        self.assertFalse(self.dashboard.settings.sync_profile_lighting)
+        self.assertFalse(self.dashboard.led_page.sync_switch.get_active())
+
+        # Toggle sync switch in LED page
+        self.dashboard.led_page.sync_switch.set_active(True)
+        self.assertTrue(self.dashboard.settings.sync_profile_lighting)
+        saved = self.dashboard.settings_store.load()
+        self.assertTrue(saved.sync_profile_lighting)
+
+        # Rendering a performance state updates LED colors to Red
+        state = replace(self.state, profile=replace(self.state.profile, current="performance"))
+        self.dashboard._render(state)
+        self.assertEqual(self.dashboard.led_page.hex_entry.get_text(), "#FF0000")
+
+        # Rendering a quiet state updates LED colors to Cyan
+        state_quiet = replace(self.state, profile=replace(self.state.profile, current="quiet"))
+        self.dashboard._render(state_quiet)
+        self.assertEqual(self.dashboard.led_page.hex_entry.get_text(), "#00E5D0")
+
+        # Disabling sync switch stops updates
+        self.dashboard.led_page.sync_switch.set_active(False)
+        self.assertFalse(self.dashboard.settings.sync_profile_lighting)
+        self.assert_no_hardware_requests()
+
     def test_max_speed_is_explicit_one_shot_and_does_not_request_custom_or_extra_reads(self):
         self.dashboard.max_speed_client = Mock(busy=False, unavailable_reason=None)
         state = replace(self.state, fans=tuple(Fan(i, "fan", 3000, pwm_enable=2) for i in range(1, 5)))

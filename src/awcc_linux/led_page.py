@@ -38,6 +38,82 @@ def hsv_to_hex(h: float, s: float, v: float) -> str:
     return f"#{round(r * 255):02X}{round(g * 255):02X}{round(b * 255):02X}"
 
 
+SWATCH_COLORS = ("#8D8BFF", "#62A0EA", "#57E389", "#FFAD66", "#FF647C", "#FFFFFF", "#00E5D0", "#000000")
+
+STATIC_BASE_RULES = (
+    ".led-zone:checked {outline: 2px solid @accent_color; outline-offset: 1px;}",
+    ".led-zone:focus-visible {outline: 3px solid @window_fg_color;}",
+    ".led-key {font-size: 10px; border-radius: 5px;}",
+    ".led-rear-preview {padding: 8px;}",
+    ".led-rear-lid-panel {background: linear-gradient(180deg, #f2f4f7 0%, #e2e5e9 60%, #d6dade 100%); border: 1px solid rgba(0, 0, 0, 0.16); border-bottom: 2px solid rgba(0, 0, 0, 0.28); border-radius: 14px 14px 0 0; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);}",
+    ".led-rear-deck {background: #0c0e14; border-radius: 23px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.08); box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);}",
+    ".led-stadium-segment {font-size: 0; border: none; min-width: 0; min-height: 0; padding: 0; border-radius: 2px; background: rgba(255, 255, 255, 0.12); transition: all 120ms ease;}",
+    ".led-stadium-segment:hover {background: rgba(255, 255, 255, 0.35);}",
+    ".led-stadium-segment:checked {outline: 2px solid @accent_color; outline-offset: 1px;}",
+    ".led-stadium-17 {border-radius: 23px 0 0 23px; min-width: 61px; background: transparent; border-left: 7px solid rgba(255, 255, 255, 0.14); border-top: 7px solid rgba(255, 255, 255, 0.14); border-bottom: 7px solid rgba(255, 255, 255, 0.14); border-right: none;}",
+    ".led-stadium-17:hover {border-left-color: rgba(255, 255, 255, 0.4); border-top-color: rgba(255, 255, 255, 0.4); border-bottom-color: rgba(255, 255, 255, 0.4);}",
+    ".led-stadium-12 {border-radius: 0 23px 23px 0; min-width: 61px; background: transparent; border-right: 7px solid rgba(255, 255, 255, 0.14); border-top: 7px solid rgba(255, 255, 255, 0.14); border-bottom: 7px solid rgba(255, 255, 255, 0.14); border-left: none;}",
+    ".led-stadium-12:hover {border-right-color: rgba(255, 255, 255, 0.4); border-top-color: rgba(255, 255, 255, 0.4); border-bottom-color: rgba(255, 255, 255, 0.4);}",
+    ".led-lid {border-radius: 999px; min-width: 54px; min-height: 54px; padding: 2px; border: 1px solid transparent; background: transparent;}",
+    ".led-chassis-deck {background: #0c0e14; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 12px; box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.7);}",
+    ".led-touchpad {background: linear-gradient(180deg, #181b24 0%, #0e1017 100%); border: 1.5px solid rgba(255, 255, 255, 0.12); border-radius: 8px; box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.7), 0 2px 8px rgba(0, 0, 0, 0.3); margin-top: 8px; margin-bottom: 4px;}",
+    ".led-power {border-radius: 999px; min-width: 34px; min-height: 34px; padding: 2px; background: #0c0e14; border: 1.5px solid rgba(255, 255, 255, 0.16); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);}",
+    ".led-power:hover {border-color: rgba(255, 255, 255, 0.4);}",
+    ".led-power:checked {outline: 2px solid @accent_color; outline-offset: 2px;}",
+    ".led-sublegend {font-size: 7px; opacity: 0.75; font-weight: bold; margin-top: -1px;}",
+    ".led-badge {font-size: 8px; opacity: 0.8; font-weight: bold;}",
+)
+STATIC_FULL_CSS = "\n".join(
+    (*STATIC_BASE_RULES, *(f".led-swatch-{c[1:]} {{color: {c}; font-size: 24px;}}" for c in SWATCH_COLORS))
+)
+
+QUICK_PRESETS = (
+    ("Tùy chỉnh (Custom)", None),
+    ("Tím Alienware (Mặc định)", ("#8D8BFF", 80, 0, 1.0, 0)),
+    ("Xanh Cyber Cyan", ("#00E5D0", 100, 0, 1.0, 0)),
+    ("Đỏ Chiến đấu (Battle Red)", ("#FF0000", 100, 0, 1.0, 0)),
+    ("Trắng Tinh khiết (Pure White)", ("#FFFFFF", 80, 0, 1.0, 0)),
+    ("Tắt toàn bộ đèn (Stealth Dark)", ("#000000", 0, 0, 1.0, 0)),
+    ("Sóng Cầu Vồng (Rainbow Wave)", ("#8D8BFF", 80, 1, 1.0, 0)),
+    ("Nhịp thở Tím (Violet Breathing)", ("#8D8BFF", 80, 2, 1.0, 0)),
+)
+
+PROFILE_LIGHTING_PRESETS = {
+    "quiet": {
+        "name": "Yên tĩnh / Dịu nhẹ",
+        "color": "#00E5D0",
+        "brightness": 25,
+        "effect": 2,
+        "speed": 0.8,
+        "direction": 0,
+    },
+    "balanced": {
+        "name": "Cân bằng / Alienware Violet",
+        "color": "#8D8BFF",
+        "brightness": 80,
+        "effect": 0,
+        "speed": 1.0,
+        "direction": 0,
+    },
+    "performance": {
+        "name": "Hiệu năng / Đỏ Chiến trận",
+        "color": "#FF0000",
+        "brightness": 100,
+        "effect": 0,
+        "speed": 1.5,
+        "direction": 0,
+    },
+    "low_power": {
+        "name": "Tiết kiệm điện / Stealth Dark",
+        "color": "#000000",
+        "brightness": 0,
+        "effect": 0,
+        "speed": 1.0,
+        "direction": 0,
+    },
+}
+
+
 # US ANSI 85-key form, measured in quarter-key units (64 per row).
 KEYBOARD_ROWS = (
     tuple((key, 4) for key in ("Esc F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Home End Del").split()),
@@ -105,6 +181,8 @@ class LedPage(Gtk.Box):
         self.swatch_colors = []
         self.region = "keyboard"
         self.provider = Gtk.CssProvider()
+        self._last_lid_cache = None
+        self._last_power_cache = None
         self._anim_timer_id = None
         self._anim_time = 0.0
         self._anim_speed = 1.0
@@ -439,6 +517,11 @@ class LedPage(Gtk.Box):
         self.selection_label = self._label("", "dim-label")
         self.selection_label.set_hexpand(True)
         selection.append(self.selection_label)
+        self.stealth_button = Gtk.Button(label="Tắt đèn (Dark)")
+        self.stealth_button.set_tooltip_text("Tắt toàn bộ LED (màu đen #000000, độ sáng 0)")
+        self.stealth_button.update_property([Gtk.AccessibleProperty.LABEL], ["Tắt toàn bộ LED, chế độ tối"])
+        self.stealth_button.connect("clicked", self._blackout_all)
+        selection.append(self.stealth_button)
         select_all = Gtk.Button(label="Chọn cả vùng")
         select_all.connect("clicked", lambda *_: self.select_region())
         selection.append(select_all)
@@ -455,7 +538,7 @@ class LedPage(Gtk.Box):
         swatches = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
                                max_children_per_line=8, min_children_per_line=4,
                                row_spacing=6, column_spacing=6)
-        for color in ("#8D8BFF", "#62A0EA", "#57E389", "#FFAD66", "#FF647C", "#FFFFFF", "#00E5D0", "#000000"):
+        for color in SWATCH_COLORS:
             button = Gtk.Button(label="●", tooltip_text=color)
             button.add_css_class("led-swatch-" + color[1:])
             button.get_style_context().add_provider(self.provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
@@ -508,7 +591,7 @@ class LedPage(Gtk.Box):
         anim_switch_row.set_activatable_widget(self.anim_switch)
         effects_group.add(anim_switch_row)
 
-        self.anim_status = self._label("Mô phỏng 30 FPS · An toàn, chỉ xem trước, không ghi phần cứng", "dim-label")
+        self.anim_status = self._label("Mô phỏng 20 FPS · An toàn, chỉ xem trước, không ghi phần cứng", "dim-label")
         effects_group.add(self.anim_status)
         self.append(effects_group)
 
@@ -537,7 +620,16 @@ class LedPage(Gtk.Box):
         reset.connect("clicked", self._reset)
         footer.append(reset)
         self.append(footer)
-        drafts = Adw.PreferencesGroup(title="Bản nháp của bạn")
+
+        drafts = Adw.PreferencesGroup(title="Bản nháp và mẫu có sẵn")
+        preset_row = Adw.ActionRow(title="Mẫu ánh sáng có sẵn", subtitle="Cấu hình nhanh màu và hiệu ứng được thiết lập sẵn")
+        self.preset_combo = Adw.ComboRow()
+        self.preset_model = Gtk.StringList.new([name for name, _ in QUICK_PRESETS])
+        self.preset_combo.set_model(self.preset_model)
+        self.preset_combo.connect("notify::selected", self._preset_selected)
+        preset_row.add_suffix(self.preset_combo)
+        drafts.add(preset_row)
+
         name_row = Adw.ActionRow(title="Tên thiết kế")
         self.draft_name = Gtk.Entry(text="Thiết kế của tôi", max_length=48, width_chars=12,
                                     valign=Gtk.Align.CENTER)
@@ -559,6 +651,24 @@ class LedPage(Gtk.Box):
         self.draft_status = self._label("Lưu trên máy này · không áp dụng lên LED thật", "dim-label")
         drafts.add(self.draft_status)
         self.append(drafts)
+
+        sync_group = Adw.PreferencesGroup(title="Đồng bộ hồ sơ nhiệt và năng lượng")
+        sync_row = Adw.ActionRow(
+            title="Đồng bộ ánh sáng theo Profile",
+            subtitle="Tự động chuyển màu sắc theo chế độ Yên tĩnh, Cân bằng hoặc Hiệu năng",
+        )
+        self.sync_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        self.sync_switch.update_property(
+            [Gtk.AccessibleProperty.LABEL], ["Bật tắt đồng bộ ánh sáng theo hồ sơ nhiệt"])
+        self.sync_switch.connect("notify::active", self._profile_sync_toggled)
+        sync_row.add_suffix(self.sync_switch)
+        sync_row.set_activatable_widget(self.sync_switch)
+        sync_group.add(sync_row)
+        self.sync_status = self._label(
+            "Chế độ đồng bộ: Tắt · Giữ nguyên thiết kế tùy chỉnh", "dim-label")
+        sync_group.add(self.sync_status)
+        self.append(sync_group)
+
         self.region_buttons["keyboard"].set_active(True)
         self._refresh_css()
         self._sync_hardware_control()
@@ -584,6 +694,10 @@ class LedPage(Gtk.Box):
     def _refresh_alien_logo(self, override_colors=None):
         colors = override_colors if override_colors is not None else self.colors
         color, brightness = colors.get("lid", ("#8D8BFF", 80))
+        cache_key = (color, brightness)
+        if getattr(self, "_last_lid_cache", None) == cache_key:
+            return
+        self._last_lid_cache = cache_key
         svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">'
                f'<path fill="{color}" fill-opacity="{brightness / 100}" d="M18 2C28 2 31 12 28 21c-2 6-7 11-10 13-3-2-8-7-10-13C5 12 8 2 18 2Z"/>'
                '<path fill="white" fill-opacity=".82" d="M10 18c3 0 5 1 7 4-4 1-6-1-7-4Zm16 0c-3 0-5 1-7 4 4 1 6-1 7-4Z"/>'
@@ -595,6 +709,10 @@ class LedPage(Gtk.Box):
             return
         colors = override_colors if override_colors is not None else self.colors
         color, brightness = colors.get("power", ("#8D8BFF", 80))
+        cache_key = (color, brightness)
+        if getattr(self, "_last_power_cache", None) == cache_key:
+            return
+        self._last_power_cache = cache_key
         svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 36 36">'
                f'<path fill="{color}" fill-opacity="{brightness / 100}" d="M18 2C28 2 31 12 28 21c-2 6-7 11-10 13-3-2-8-7-10-13C5 12 8 2 18 2Z"/>'
                '<path fill="white" fill-opacity=".85" d="M10 18c3 0 5 1 7 4-4 1-6-1-7-4Zm16 0c-3 0-5 1-7 4 4 1 6-1 7-4Z"/>'
@@ -632,6 +750,8 @@ class LedPage(Gtk.Box):
             return "keyboard", [[led_id, *rgb(f"key-{row}-{index}")]
                                 for row, ids in enumerate(BABC_KEY_IDS)
                                 for index, led_id in enumerate(ids) if led_id is not None]
+        if self.region == "power":
+            return "chassis", [[0, *rgb("power")]]
         if self.region == "lid":
             return "chassis", [[1, *rgb("lid")]]
         if self.region == "stadium":
@@ -646,7 +766,7 @@ class LedPage(Gtk.Box):
             return
         target, _colors = self._hardware_frame()
         if target is None:
-            reason = "Nút nguồn chưa có mapping LED phần cứng đã xác minh."
+            reason = "Vùng này chưa có mapping LED phần cứng đã xác minh."
         else:
             reason = self.led_client.unavailable_reason(target)
         self.hardware_button.set_sensitive(reason is None and not self.led_client.busy)
@@ -710,7 +830,13 @@ class LedPage(Gtk.Box):
             self.draft_status.set_text("Hãy sửa màu HEX không hợp lệ trước khi lưu.")
             return
         try:
-            self.draft_store.save(self.draft_name.get_text(), self.colors)
+            self.draft_store.save(
+                self.draft_name.get_text(),
+                self.colors,
+                effect=self._anim_effect_idx,
+                speed=self._anim_speed,
+                direction=self._anim_direction_idx,
+            )
         except (OSError, ValueError, UnicodeError) as exc:
             self.draft_status.set_text(f"Không lưu được bản nháp: {exc}")
             return
@@ -718,10 +844,16 @@ class LedPage(Gtk.Box):
 
     def _load_draft(self, *_):
         try:
-            name, colors = self.draft_store.load(self.colors)
+            record = self.draft_store.load(self.colors)
         except (OSError, ValueError, UnicodeError) as exc:
             self.draft_status.set_text(f"Không mở được bản nháp: {exc}")
             return
+        self._stop_animation()
+        colors = record.colors if hasattr(record, "colors") else record[1]
+        name = record.name if hasattr(record, "name") else record[0]
+        effect = getattr(record, "effect", 0)
+        speed = getattr(record, "speed", 1.0)
+        direction = getattr(record, "direction", 0)
         self.colors = colors
         self._syncing_editor = True
         try:
@@ -730,10 +862,115 @@ class LedPage(Gtk.Box):
             self.hex_entry.set_text(color)
             self.hex_entry.remove_css_class("error")
             self.brightness.set_value(brightness)
+            if hasattr(self, "speed_scale"):
+                self.speed_scale.set_value(speed)
+            if hasattr(self, "direction_combo"):
+                self.direction_combo.set_selected(direction)
+            if hasattr(self, "effect_combo"):
+                self.effect_combo.set_selected(effect)
+            if hasattr(self, "anim_switch"):
+                self.anim_switch.set_active(effect != 0)
         finally:
             self._syncing_editor = False
         self._refresh_css()
+        if effect != 0:
+            self._start_animation()
         self.draft_status.set_text("Đã mở bản nháp vào preview · không ghi LED thật")
+
+    def _blackout_all(self, *_):
+        self._stop_animation()
+        if hasattr(self, "effect_combo"):
+            self.effect_combo.set_selected(0)
+        if hasattr(self, "anim_switch"):
+            self.anim_switch.set_active(False)
+        if hasattr(self, "preset_combo"):
+            self.preset_combo.set_selected(5)  # Stealth Dark
+        for key in self.colors:
+            self.colors[key] = ("#000000", 0)
+        self._syncing_editor = True
+        try:
+            self.hex_entry.set_text("#000000")
+            self.hex_entry.remove_css_class("error")
+            self.brightness.set_value(0)
+        finally:
+            self._syncing_editor = False
+        self._refresh_css()
+        self._mark_draft_edited()
+
+    def _preset_selected(self, combo, _param):
+        if self._syncing_editor:
+            return
+        idx = combo.get_selected()
+        if idx == 0 or idx >= len(QUICK_PRESETS):
+            return
+        name, config = QUICK_PRESETS[idx]
+        if config is None:
+            return
+        hex_code, bri, effect_idx, speed, dir_idx = config
+        self._stop_animation()
+        for key in self.colors:
+            if hex_code == "#000000":
+                self.colors[key] = ("#000000", 0)
+            else:
+                self.colors[key] = (hex_code, bri)
+        self._syncing_editor = True
+        try:
+            self.hex_entry.set_text(hex_code)
+            self.hex_entry.remove_css_class("error")
+            self.brightness.set_value(bri)
+            if hasattr(self, "speed_scale"):
+                self.speed_scale.set_value(speed)
+            if hasattr(self, "direction_combo"):
+                self.direction_combo.set_selected(dir_idx)
+            if hasattr(self, "effect_combo"):
+                self.effect_combo.set_selected(effect_idx)
+            if hasattr(self, "anim_switch"):
+                self.anim_switch.set_active(effect_idx != 0)
+        finally:
+            self._syncing_editor = False
+        self._refresh_css()
+        if effect_idx != 0:
+            self._start_animation()
+        self._mark_draft_edited()
+
+    def _profile_sync_toggled(self, switch, _param):
+        if switch.get_active():
+            self.sync_status.set_text("Đang bật đồng bộ · Sẽ tự chuyển màu khi đổi Profile")
+        else:
+            self.sync_status.set_text("Chế độ đồng bộ: Tắt · Giữ nguyên thiết kế tùy chỉnh")
+
+    def apply_profile_lighting(self, profile: str):
+        if not hasattr(self, "sync_switch") or not self.sync_switch.get_active():
+            return
+        key = profile.lower().replace("-", "_") if profile else "balanced"
+        if key in ("gmode", "full_speed"):
+            key = "performance"
+        preset = PROFILE_LIGHTING_PRESETS.get(key)
+        if not preset:
+            return
+        self._stop_animation()
+        for zone in self.colors:
+            self.colors[zone] = (preset["color"], preset["brightness"])
+        self._syncing_editor = True
+        try:
+            self.hex_entry.set_text(preset["color"])
+            self.hex_entry.remove_css_class("error")
+            self.brightness.set_value(preset["brightness"])
+            if hasattr(self, "speed_scale"):
+                self.speed_scale.set_value(preset["speed"])
+            if hasattr(self, "direction_combo"):
+                self.direction_combo.set_selected(preset["direction"])
+            if hasattr(self, "effect_combo"):
+                self.effect_combo.set_selected(preset["effect"])
+            if hasattr(self, "anim_switch"):
+                self.anim_switch.set_active(preset["effect"] != 0)
+        finally:
+            self._syncing_editor = False
+        self._refresh_css()
+        if preset["effect"] != 0:
+            self._start_animation()
+        if hasattr(self, "sync_status"):
+            self.sync_status.set_text(f"Đang đồng bộ theo hồ sơ: {preset['name']} · Chỉ xem trước")
 
     def _init_spatial_coordinates(self):
         for r_idx, row in enumerate(KEYBOARD_ROWS):
@@ -780,7 +1017,7 @@ class LedPage(Gtk.Box):
         if self._anim_timer_id is not None:
             return
         self._last_tick_time = time.monotonic()
-        self._anim_timer_id = GLib.timeout_add(33, self._animation_tick)
+        self._anim_timer_id = GLib.timeout_add(50, self._animation_tick)
         if hasattr(self, "anim_status"):
             eff_name = self.effect_model.get_string(self._anim_effect_idx)
             self.anim_status.set_text(f"Đang chạy mô phỏng: {eff_name} · Không ghi LED thật")
@@ -872,31 +1109,7 @@ class LedPage(Gtk.Box):
         return frame
 
     def _refresh_css(self, override_colors=None):
-        rules = [
-            ".led-zone:checked {outline: 2px solid @accent_color; outline-offset: 1px;}",
-            ".led-zone:focus-visible {outline: 3px solid @window_fg_color;}",
-            ".led-key {font-size: 10px; border-radius: 5px;}",
-            ".led-rear-preview {padding: 8px;}",
-            ".led-rear-lid-panel {background: linear-gradient(180deg, #f2f4f7 0%, #e2e5e9 60%, #d6dade 100%); border: 1px solid rgba(0, 0, 0, 0.16); border-bottom: 2px solid rgba(0, 0, 0, 0.28); border-radius: 14px 14px 0 0; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);}",
-            ".led-rear-deck {background: #0c0e14; border-radius: 23px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.08); box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);}",
-            ".led-stadium-segment {font-size: 0; border: none; min-width: 0; min-height: 0; padding: 0; border-radius: 2px; background: rgba(255, 255, 255, 0.12); transition: all 120ms ease;}",
-            ".led-stadium-segment:hover {background: rgba(255, 255, 255, 0.35);}",
-            ".led-stadium-segment:checked {outline: 2px solid @accent_color; outline-offset: 1px;}",
-            ".led-stadium-17 {border-radius: 23px 0 0 23px; min-width: 61px; background: transparent; border-left: 7px solid rgba(255, 255, 255, 0.14); border-top: 7px solid rgba(255, 255, 255, 0.14); border-bottom: 7px solid rgba(255, 255, 255, 0.14); border-right: none;}",
-            ".led-stadium-17:hover {border-left-color: rgba(255, 255, 255, 0.4); border-top-color: rgba(255, 255, 255, 0.4); border-bottom-color: rgba(255, 255, 255, 0.4);}",
-            ".led-stadium-12 {border-radius: 0 23px 23px 0; min-width: 61px; background: transparent; border-right: 7px solid rgba(255, 255, 255, 0.14); border-top: 7px solid rgba(255, 255, 255, 0.14); border-bottom: 7px solid rgba(255, 255, 255, 0.14); border-left: none;}",
-            ".led-stadium-12:hover {border-right-color: rgba(255, 255, 255, 0.4); border-top-color: rgba(255, 255, 255, 0.4); border-bottom-color: rgba(255, 255, 255, 0.4);}",
-            ".led-lid {border-radius: 999px; min-width: 54px; min-height: 54px; padding: 2px; border: 1px solid transparent; background: transparent;}",
-            ".led-chassis-deck {background: #0c0e14; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 12px; box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.7);}",
-            ".led-touchpad {background: linear-gradient(180deg, #181b24 0%, #0e1017 100%); border: 1.5px solid rgba(255, 255, 255, 0.12); border-radius: 8px; box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.7), 0 2px 8px rgba(0, 0, 0, 0.3); margin-top: 8px; margin-bottom: 4px;}",
-            ".led-power {border-radius: 999px; min-width: 34px; min-height: 34px; padding: 2px; background: #0c0e14; border: 1.5px solid rgba(255, 255, 255, 0.16); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);}",
-            ".led-power:hover {border-color: rgba(255, 255, 255, 0.4);}",
-            ".led-power:checked {outline: 2px solid @accent_color; outline-offset: 2px;}",
-            ".led-sublegend {font-size: 7px; opacity: 0.75; font-weight: bold; margin-top: -1px;}",
-            ".led-badge {font-size: 8px; opacity: 0.8; font-weight: bold;}",
-        ]
-        for color in self.swatch_colors:
-            rules.append(f".led-swatch-{color[1:]} {{color: {color}; font-size: 24px;}}")
+        rules = [STATIC_FULL_CSS]
         colors = override_colors if override_colors is not None else self.colors
         for key, (color, brightness) in colors.items():
             if key == "stadium-17":
@@ -959,6 +1172,10 @@ class LedPage(Gtk.Box):
             self.effect_combo.set_selected(0)
         if hasattr(self, "anim_switch"):
             self.anim_switch.set_active(False)
+        if hasattr(self, "preset_combo"):
+            self.preset_combo.set_selected(0)
+        self._last_lid_cache = None
+        self._last_power_cache = None
         for key in self.colors:
             self.colors[key] = ("#8D8BFF", 80)
         self.hex_entry.set_text("#8D8BFF")

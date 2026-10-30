@@ -13,6 +13,35 @@ LAYOUT = "x17r1-us85-preview-v2"
 MAX_BYTES = 65536
 
 
+class DraftRecord:
+    def __init__(self, name: str, colors: dict, effect: int = 0, speed: float = 1.0, direction: int = 0):
+        self.name = name
+        self.colors = colors
+        self.effect = effect
+        self.speed = speed
+        self.direction = direction
+
+    def __iter__(self):
+        return iter((self.name, self.colors))
+
+    def __getitem__(self, index):
+        return (self.name, self.colors)[index]
+
+    def __len__(self):
+        return 2
+
+    def __eq__(self, other):
+        if isinstance(other, tuple) and len(other) == 2:
+            return (self.name, self.colors) == other
+        if isinstance(other, DraftRecord):
+            return (self.name, self.colors, self.effect, self.speed, self.direction) == (
+                other.name, other.colors, other.effect, other.speed, other.direction)
+        return False
+
+    def __repr__(self):
+        return f"DraftRecord(name={self.name!r}, colors={self.colors!r}, effect={self.effect}, speed={self.speed}, direction={self.direction})"
+
+
 def validate_draft(payload, zone_ids):
     if (not isinstance(payload, dict) or type(payload.get("version")) is not int
             or payload["version"] != 1 or payload.get("layout") != LAYOUT):
@@ -31,7 +60,20 @@ def validate_draft(payload, zone_ids):
                 or type(value[1]) is not int or not 0 <= value[1] <= 100):
             raise ValueError("Bản nháp có màu hoặc độ sáng không hợp lệ.")
         colors[key] = (value[0].upper(), value[1])
-    return name.strip(), colors
+
+    effect = payload.get("effect", 0)
+    if type(effect) is not int or not 0 <= effect <= 5:
+        raise ValueError("Chế độ hiệu ứng trong bản nháp không hợp lệ.")
+
+    speed = payload.get("speed", 1.0)
+    if not isinstance(speed, (int, float)) or isinstance(speed, bool) or not 0.5 <= speed <= 3.0:
+        raise ValueError("Tốc độ hiệu ứng trong bản nháp không hợp lệ.")
+
+    direction = payload.get("direction", 0)
+    if type(direction) is not int or not 0 <= direction <= 3:
+        raise ValueError("Hướng hiệu ứng trong bản nháp không hợp lệ.")
+
+    return DraftRecord(name.strip(), colors, effect, float(speed), direction)
 
 
 class LedDraftStore:
@@ -48,10 +90,12 @@ class LedDraftStore:
         except RecursionError as exc:
             raise ValueError("Cấu trúc bản nháp lồng quá sâu.") from exc
 
-    def save(self, name, colors):
-        payload = dict(version=1, layout=LAYOUT, name=name, zones=colors)
-        normalized_name, normalized_colors = validate_draft(payload, colors)
-        payload.update(name=normalized_name, zones=normalized_colors)
+    def save(self, name, colors, effect=0, speed=1.0, direction=0):
+        payload = dict(version=1, layout=LAYOUT, name=name, zones=colors,
+                       effect=effect, speed=speed, direction=direction)
+        record = validate_draft(payload, colors)
+        payload.update(name=record.name, zones=record.colors,
+                       effect=record.effect, speed=record.speed, direction=record.direction)
         data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
         if len(data) > MAX_BYTES:
             raise ValueError("Bản nháp vượt giới hạn 64 KiB.")

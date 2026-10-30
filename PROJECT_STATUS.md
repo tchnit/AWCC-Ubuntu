@@ -3,6 +3,43 @@
 AI handoff for the current LED evidence and safety boundary:
 `docs/AI_HANDOFF_LED_2026-10-30.md`.
 
+## Power/Thermal Profile Lighting Sync (Phase 3) Implemented — 2026-10-30
+
+Phase 3 of the LED roadmap is implemented and verified:
+1. Extended `AppSettings` in `src/awcc_linux/settings.py` with `sync_profile_lighting: bool = False` and persistence round-trip support.
+2. Added "Đồng bộ hồ sơ nhiệt và năng lượng" preferences group in `src/awcc_linux/led_page.py`:
+   - `sync_switch`: Opt-in switch to automatically map thermal profiles to lighting presets.
+   - Presets defined in `PROFILE_LIGHTING_PRESETS`:
+     * **Quiet**: Cyber Cyan (`#00E5D0` 25% brightness) with subtle breathing animation.
+     * **Balanced**: Alienware Violet (`#8D8BFF` 80% brightness) static.
+     * **Performance / G-Mode**: Battle Red (`#FF0000` 100% brightness) alert static.
+     * **Low Power**: Stealth Dark (`#000000` 0% brightness).
+3. Integrated `ui.py` with `led_page.py`: when thermal profile changes or on active telemetry refresh, `apply_profile_lighting` updates the preview in real-time.
+4. Added unit test coverage across `tests/test_settings.py`, `tests/test_led_page.py`, and `tests/test_ui_controls.py`. All 603/603 tests pass in 48.015s. Production fan gate remains closed.
+
+## Power Button LED (Zone 0) Visually Verified & Integrated — 2026-10-30
+
+Following explicit operator approval, the bounded volatile hardware trial `test-api4-power-cyan-3s-violet-fallback` was executed:
+- Preflight clean, installed helper backed up to `/var/backups/awcc-led-helper.FXUiy6`.
+- 4 Cyan session output reports and 4 Violet fallback output reports all returned 34-byte host ACKs; exit code 0, empty error, `fallback_sent: true`.
+- Kernel logs showed zero USB/HID errors.
+- Operator visually confirmed that the Power Button (Alien Head on the interior deck) lit up Cyan for 3.0s and restored to Violet.
+- Formally unlocked Zone 0 as the verified Power Button in `applied_packet` (`src/awcc_linux/led_helper.py`), `led_control.py` (chassis zone [0] ACK check), and `src/awcc_linux/led_page.py` (`_hardware_frame` returns `("chassis", [[0, *rgb("power")]])`).
+- Root helper updated and verified (`/var/backups/awcc-led-helper.O8bD4z`, checksums `8b8f0eb8...`), unprivileged desktop package reinstalled. Full no-write suite passed at 600/600 in 45.985s. Production fan gate remains strictly closed.
+
+## LED Tab Phase 1 Polish & Optimizations Completed — 2026-10-30
+
+Phase 1 of the LED tab roadmap is implemented and verified:
+1. Ponytail review findings resolved:
+   - `_load_draft()` stops running animation when loading static drafts, or restores dynamic effect parameters (`effect`, `speed`, `direction`).
+   - `_refresh_css()` uses `STATIC_FULL_CSS` to cache 25 invariant layout/swatch rules.
+   - `_refresh_alien_logo()` and `_refresh_power_logo()` cache logo paintables to prevent SVG decoding and texture allocations on unchanged frames.
+   - Simulation loop updated to 20 FPS (50ms) for lean CPU usage (< 2% on GTK main thread).
+2. Added 1-Click Stealth / Dark Mode button (`stealth_button` - "Tắt đèn (Dark)") to easily blackout all LEDs with zero brightness.
+3. Added Quick Presets dropdown in drafts group (`QUICK_PRESETS`: Alienware Violet, Cyber Cyan, Battle Red, Pure White, Stealth Dark, Rainbow Wave, Violet Breathing).
+4. Extended `LedDraftStore` (`DraftRecord`) to validate and save effect metadata with 100% backward compatibility for tuple unpacking.
+5. All 19 LED page tests, 106 UI control tests, and full no-write test suite (598/598 tests) passed cleanly in 47.091s. Unprivileged desktop package reinstalled. Production fan gate remains closed.
+
 ## Native API-v4 logo Morph visually verified — 2026-10-30
 
 After exact operator approval,the fixed volatile logo ID1 red↔blue Morph ran

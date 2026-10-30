@@ -144,8 +144,10 @@ class LedPageTests(unittest.TestCase):
         self.assertNotIn(None, [item[0] for item in colors])
 
         page.region_buttons["power"].set_active(True)
-        self.assertFalse(page.hardware_button.get_sensitive())
-        self.assertIn("chưa có mapping", page.hardware_status.get_text())
+        self.assertTrue(page.hardware_button.get_sensitive())
+        page.hardware_button.emit("clicked")
+        self.assertEqual(client.requested[0], "chassis")
+        self.assertEqual(client.requested[1][0][0], 0)
 
         page.region_buttons["lid"].set_active(True)
         page.hardware_button.emit("clicked")
@@ -220,7 +222,7 @@ class LedPageTests(unittest.TestCase):
 
         self.assertFalse(self.page.anim_switch.get_active())
         self.assertIsNone(self.page._anim_timer_id)
-        self.assertIn("30 FPS", self.page.anim_status.get_text())
+        self.assertIn("20 FPS", self.page.anim_status.get_text())
 
     def test_dynamic_effects_selection_starts_and_stops_animation(self):
         self.page.effect_combo.set_selected(1)
@@ -291,3 +293,124 @@ class LedPageTests(unittest.TestCase):
 
         self.page._resume_animation()
         self.assertIsNotNone(self.page._anim_timer_id)
+
+    def test_load_draft_stops_active_animation_and_restores_saved_effect(self):
+        # 1. Test loading static draft while animation is active stops animation
+        self.page.effect_combo.set_selected(1)
+        self.assertIsNotNone(self.page._anim_timer_id)
+
+        self.store.save("Static Bản Nháp", self.page.colors, effect=0, speed=1.0, direction=0)
+        self.page.load_button.emit("clicked")
+        self.assertIsNone(self.page._anim_timer_id, "Loading draft must stop running animation")
+        self.assertEqual(self.page.effect_combo.get_selected(), 0)
+        self.assertFalse(self.page.anim_switch.get_active())
+
+        # 2. Test loading dynamic draft restores saved effect
+        self.store.save("Dynamic Wave", self.page.colors, effect=1, speed=2.5, direction=2)
+        self.page.load_button.emit("clicked")
+        self.assertEqual(self.page.effect_combo.get_selected(), 1)
+        self.assertEqual(self.page.speed_scale.get_value(), 2.5)
+        self.assertEqual(self.page.direction_combo.get_selected(), 2)
+        self.assertTrue(self.page.anim_switch.get_active())
+        self.assertIsNotNone(self.page._anim_timer_id)
+        self.page.close()
+
+    def test_stealth_dark_mode_blacks_out_all_zones_and_stops_animation(self):
+        self.page.effect_combo.set_selected(2)
+        self.assertIsNotNone(self.page._anim_timer_id)
+
+        self.page.stealth_button.emit("clicked")
+        self.assertIsNone(self.page._anim_timer_id)
+        self.assertEqual(self.page.effect_combo.get_selected(), 0)
+        self.assertFalse(self.page.anim_switch.get_active())
+        self.assertEqual(self.page.hex_entry.get_text(), "#000000")
+        self.assertEqual(self.page.brightness.get_value(), 0)
+        self.assertTrue(all(c == ("#000000", 0) for c in self.page.colors.values()))
+
+    def test_quick_presets_apply_expected_colors_and_effects(self):
+        # Preset 1: Tím Alienware
+        self.page.preset_combo.set_selected(1)
+        self.assertEqual(self.page.hex_entry.get_text(), "#8D8BFF")
+        self.assertEqual(self.page.brightness.get_value(), 80)
+        self.assertEqual(self.page.effect_combo.get_selected(), 0)
+
+        # Preset 2: Cyber Cyan
+        self.page.preset_combo.set_selected(2)
+        self.assertEqual(self.page.hex_entry.get_text(), "#00E5D0")
+        self.assertEqual(self.page.brightness.get_value(), 100)
+
+        # Preset 5: Stealth Dark
+        self.page.preset_combo.set_selected(5)
+        self.assertEqual(self.page.hex_entry.get_text(), "#000000")
+        self.assertEqual(self.page.brightness.get_value(), 0)
+
+        # Preset 6: Rainbow Wave
+        self.page.preset_combo.set_selected(6)
+        self.assertEqual(self.page.effect_combo.get_selected(), 1)
+        self.assertTrue(self.page.anim_switch.get_active())
+        self.assertIsNotNone(self.page._anim_timer_id)
+        self.page.close()
+
+    def test_logo_paintable_cache_avoids_recreation_on_unchanged_colors(self):
+        self.page._last_lid_cache = None
+        self.page._refresh_alien_logo()
+        first_paintable = self.page.logo_preview.get_paintable()
+        self.assertIsNotNone(first_paintable)
+        self.assertEqual(self.page._last_lid_cache, self.page.colors["lid"])
+
+        # Second call with unchanged color should not recreate paintable
+        self.page._refresh_alien_logo()
+        second_paintable = self.page.logo_preview.get_paintable()
+        self.assertIs(first_paintable, second_paintable)
+
+        # Calling with new color should recreate paintable
+        self.page.colors["lid"] = ("#FF0000", 90)
+        self.page._refresh_alien_logo()
+        third_paintable = self.page.logo_preview.get_paintable()
+        self.assertIsNot(first_paintable, third_paintable)
+
+    def test_profile_lighting_sync_applies_corresponding_presets(self):
+        # When sync switch is off, calling apply_profile_lighting has no effect
+        self.assertFalse(self.page.sync_switch.get_active())
+        self.page.colors["lid"] = ("#8D8BFF", 80)
+        self.page.apply_profile_lighting("performance")
+        self.assertEqual(self.page.colors["lid"], ("#8D8BFF", 80))
+
+        # Enable sync switch
+        self.page.sync_switch.set_active(True)
+        self.assertIn("Đang bật đồng bộ", self.page.sync_status.get_text())
+
+        # Test quiet mode
+        self.page.apply_profile_lighting("quiet")
+        self.assertEqual(self.page.hex_entry.get_text(), "#00E5D0")
+        self.assertEqual(self.page.brightness.get_value(), 25)
+        self.assertEqual(self.page.effect_combo.get_selected(), 2)
+        self.assertTrue(self.page.anim_switch.get_active())
+        self.assertIn("Yên tĩnh", self.page.sync_status.get_text())
+
+        # Test balanced mode
+        self.page.apply_profile_lighting("balanced")
+        self.assertEqual(self.page.hex_entry.get_text(), "#8D8BFF")
+        self.assertEqual(self.page.brightness.get_value(), 80)
+        self.assertEqual(self.page.effect_combo.get_selected(), 0)
+        self.assertFalse(self.page.anim_switch.get_active())
+        self.assertIn("Cân bằng", self.page.sync_status.get_text())
+
+        # Test performance mode (and gmode alias)
+        self.page.apply_profile_lighting("performance")
+        self.assertEqual(self.page.hex_entry.get_text(), "#FF0000")
+        self.assertEqual(self.page.brightness.get_value(), 100)
+        self.assertIn("Hiệu năng", self.page.sync_status.get_text())
+
+        self.page.apply_profile_lighting("gmode")
+        self.assertEqual(self.page.hex_entry.get_text(), "#FF0000")
+
+        # Test low_power
+        self.page.apply_profile_lighting("low_power")
+        self.assertEqual(self.page.hex_entry.get_text(), "#000000")
+        self.assertEqual(self.page.brightness.get_value(), 0)
+
+        # Disable sync
+        self.page.sync_switch.set_active(False)
+        self.assertIn("Chế độ đồng bộ: Tắt", self.page.sync_status.get_text())
+        self.page.close()

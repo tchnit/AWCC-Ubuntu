@@ -64,3 +64,27 @@ class LedDraftTests(unittest.TestCase):
         self.store.save("../../not-a-path", self.colors)
         self.assertEqual(json.loads(self.path.read_text())["name"], "../../not-a-path")
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_roundtrip_preserves_dynamic_effects_and_record_properties(self):
+        self.store.save("Hiệu ứng động", self.colors, effect=1, speed=2.5, direction=2)
+        record = self.store.load(self.colors)
+        self.assertEqual(record.name, "Hiệu ứng động")
+        self.assertEqual(record.colors, {"power": ("#FF0000", 25), "lid": ("#00FF00", 0)})
+        self.assertEqual(record.effect, 1)
+        self.assertEqual(record.speed, 2.5)
+        self.assertEqual(record.direction, 2)
+        # Tuple unpacking compatibility
+        name, colors = record
+        self.assertEqual(name, "Hiệu ứng động")
+        self.assertEqual(colors, record.colors)
+
+    def test_rejects_invalid_effect_speed_and_direction(self):
+        for bad_effect in (-1, 6, "1", 1.5):
+            with self.subTest(bad_effect=bad_effect), self.assertRaises(ValueError):
+                validate_draft({**self.payload(), "effect": bad_effect}, self.colors)
+        for bad_speed in (0.4, 3.1, "1.0", True):
+            with self.subTest(bad_speed=bad_speed), self.assertRaises(ValueError):
+                validate_draft({**self.payload(), "speed": bad_speed}, self.colors)
+        for bad_dir in (-1, 4, "0", 1.0):
+            with self.subTest(bad_dir=bad_dir), self.assertRaises(ValueError):
+                validate_draft({**self.payload(), "direction": bad_dir}, self.colors)

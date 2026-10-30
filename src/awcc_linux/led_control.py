@@ -83,9 +83,9 @@ class LedControlClient:
                 raise ValueError("ack mismatch")
             if ((target == "keyboard" and result["zones"] != list(VERIFIED_IDS))
                     or (target == "chassis" and result["zones"] not in
-                        ([1], list(range(10, 20))))):
+                        ([0], [1], list(range(10, 20))))):
                 raise ValueError("zone mismatch")
-            expected_ack = 12 if target == "keyboard" else 4 if result["zones"] == [1] else 13
+            expected_ack = 12 if target == "keyboard" else 4 if result["zones"] in ([0], [1]) else 13
             if code == 0 and not result["error"] and result["ack_count"] == expected_ack:
                 return ClientResult(True, "Đã gửi một frame; thiết bị không có read-back màu để xác minh trực tiếp.")
             if code != 0 and result["error"]:

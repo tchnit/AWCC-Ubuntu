@@ -28,6 +28,7 @@ class AppSettings:
     theme: str = "system"
     animate_fans: bool = True
     history_seconds: int = 60
+    sync_profile_lighting: bool = False
 
     def normalized(self) -> AppSettings:
         preset = (
@@ -40,7 +41,8 @@ class AppSettings:
         theme = self.theme if self.theme in tuple(item[0] for item in THEME_OPTIONS) else "system"
         animate = self.animate_fans if type(self.animate_fans) is bool else True
         history = self.history_seconds if type(self.history_seconds) is int and self.history_seconds in HISTORY_OPTIONS else 60
-        return AppSettings(preset, refresh, accent, theme, animate, history)
+        sync_lighting = self.sync_profile_lighting if type(self.sync_profile_lighting) is bool else False
+        return AppSettings(preset, refresh, accent, theme, animate, history, sync_lighting)
 
 
 def default_settings_path() -> Path:

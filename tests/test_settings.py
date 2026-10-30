@@ -49,6 +49,13 @@ class SettingsStoreTests(unittest.TestCase):
             self.assertEqual(self.store.load(), expected)
             self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
+    def test_sync_profile_lighting_round_trip(self):
+        for flag in (True, False):
+            expected = AppSettings(sync_profile_lighting=flag)
+            self.store.save(expected)
+            self.assertEqual(self.store.load(), expected)
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
     def test_invalid_preference_types_fall_back_without_losing_valid_fields(self):
         self.path.parent.mkdir(parents=True)
         self.path.write_text(json.dumps({"preferred_preset": [], "refresh_seconds": True,

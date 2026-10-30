@@ -14,8 +14,11 @@ from awcc_linux import led_helper as helper
 
 class LedHelperTests(unittest.TestCase):
     def test_apply_frame_accepts_only_complete_reviewed_regions(self):
+        power = ((0, (1, 2, 3)),)
         logo = ((1, (1, 2, 3)),)
         stadium = tuple((zone, (zone, 2, 3)) for zone in range(10, 20))
+        self.assertEqual(helper._read_applied_colors(io.StringIO(
+            json.dumps({"colors": [[0, 1, 2, 3]]}))), power)
         self.assertEqual(helper._read_applied_colors(io.StringIO(
             json.dumps({"colors": [[1, 1, 2, 3]]}))), logo)
         self.assertEqual(len(helper._read_applied_colors(io.StringIO(
@@ -204,9 +207,10 @@ class LedHelperTests(unittest.TestCase):
         self.assertTrue(result["fallback_sent"])
 
     def test_packet_rejects_unreviewed_zone(self):
+        self.assertEqual(helper.packet(helper.RED, 0)[8], 0)
         self.assertEqual(helper.packet(helper.RED, 10)[8], 10)
         self.assertEqual(helper.packet(helper.RED, 19)[8], 19)
-        for zone in (0, 2, 9, 20, 255):
+        for zone in (-1, 2, 9, 20, 255):
             with self.assertRaises(ValueError):
                 helper.packet(helper.RED, zone)
 
@@ -303,6 +307,7 @@ class LedHelperTests(unittest.TestCase):
         with patch.object(helper, "ChassisPort") as port, patch.object(helper.os, "geteuid", return_value=0):
             for args in ([], ["session"], ["raw"], [helper.COMMAND,"extra"],
                          [helper.CONTROL_OUTPUT_COMMAND,"extra"], [helper.SESSION_COMMAND,"extra"],
+                         [helper.POWER_COMMAND,"extra"],
                          [helper.RGB_COMMAND,"extra"], [helper.STADIUM_COMMAND,"extra"],
                          [helper.STADIUM_PALETTE_COMMAND,"extra"],
                          [helper.LOGO_MORPH_COMMAND,"extra"]):
@@ -338,6 +343,41 @@ class LedHelperTests(unittest.TestCase):
             self.assertEqual(value[9:], bytes(25))
         with self.assertRaises(ValueError):
             helper.packet((255,0,0))
+
+    def test_packet_accepts_power_button_zone_0(self):
+        packet = helper.packet(helper.CYAN, zone=0)
+        self.assertEqual(packet[:3], bytes((0, 3, 0x27)))
+        self.assertEqual(packet[3:6], bytes(helper.CYAN))
+        self.assertEqual(packet[6:9], bytes((0, 1, 0)))
+        self.assertEqual(packet[9:], bytes(25))
+
+        applied = helper.applied_packet((10, 20, 30), zone=0)
+        self.assertEqual(applied[:3], bytes((0, 3, 0x27)))
+        self.assertEqual(applied[3:6], bytes((10, 20, 30)))
+        self.assertEqual(applied[6:9], bytes((0, 1, 0)))
+        self.assertEqual(applied[9:], bytes(25))
+
+    def test_api4_power_trial_sends_cyan_and_attempts_violet_fallback(self):
+        port = Mock()
+        port.status.return_value = {"status_code": 0}
+        port.set_session_color.side_effect = [[{}], [{}]]
+        sleep = Mock()
+        events = []
+        result = helper.api4_power_trial(port, sleep=sleep, emit=events.append)
+        self.assertEqual(result["operation"], "led-api4-power-button-trial")
+        self.assertEqual(result["target_candidate"], 0)
+        self.assertFalse(result["color_verified"])
+        self.assertTrue(result["fallback_sent"])
+        self.assertEqual(port.set_session_color.call_count, 2)
+        # First call is cyan for zone 0
+        self.assertEqual(port.set_session_color.call_args_list[0].args[0], helper.CYAN)
+        self.assertEqual(port.set_session_color.call_args_list[0].kwargs["zone"], 0)
+        sleep.assert_called_once_with(3)
+        # Second call is violet fallback for zone 0
+        self.assertEqual(port.set_session_color.call_args_list[1].args[0], helper.VIOLET)
+        self.assertEqual(port.set_session_color.call_args_list[1].kwargs["zone"], 0)
+        self.assertEqual([e["event"] for e in events],
+                         ["cyan-power-session-attempt", "violet-power-fallback-attempt"])
 
     def test_write_short_does_not_retry(self):
         port = object.__new__(helper.ChassisPort)

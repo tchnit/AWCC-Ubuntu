@@ -167,6 +167,7 @@ class Dashboard(Gtk.ScrolledWindow):
                 display, self.color_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
             )
         self.last_snapshot: SystemSnapshot | None = None
+        self._last_rendered_profile: str | None = None
         self.pending_preset: str | None = None
         self.refresh_source_id: int | None = None
         self.scroll_restore_source_id: int | None = None
@@ -429,6 +430,9 @@ class Dashboard(Gtk.ScrolledWindow):
         settings_page.append(self.control_group)
 
         self.led_page = LedPage(LedDraftStore(self.settings_store.path.with_name("led-draft.json")))
+        if hasattr(self.led_page, "sync_switch"):
+            self.led_page.sync_switch.set_active(self.settings.sync_profile_lighting)
+            self.led_page.sync_switch.connect("notify::active", self._led_profile_sync_toggled)
         self.sections = Adw.ViewStack()
         self.sections.set_hhomogeneous(False)
         self.sections.set_vhomogeneous(False)
@@ -881,6 +885,10 @@ class Dashboard(Gtk.ScrolledWindow):
         )
         current = state.profile.current or "—"
         self.profile_card.update(PROFILE_LABELS.get(current, current), state.profile.provider or "")
+        if current != "—" and current != self._last_rendered_profile:
+            self._last_rendered_profile = current
+            if getattr(self.settings, "sync_profile_lighting", False):
+                self.led_page.apply_profile_lighting(current)
 
         if power_state.available:
             active = power_state.active or "unknown"
@@ -1345,7 +1353,22 @@ class Dashboard(Gtk.ScrolledWindow):
         self.theme_row.set_selected([item[0] for item in THEME_OPTIONS].index(self.settings.theme))
         self.history_row.set_selected(HISTORY_OPTIONS.index(self.settings.history_seconds))
         self.animation_row.set_active(self.settings.animate_fans)
+        if hasattr(self, "led_page") and hasattr(self.led_page, "sync_switch"):
+            self.led_page.sync_switch.set_active(self.settings.sync_profile_lighting)
         self._syncing_preferences = False
+
+    def _led_profile_sync_toggled(self, switch, _parameter) -> None:
+        if self._syncing_preferences:
+            return
+        active = switch.get_active()
+        if active == self.settings.sync_profile_lighting:
+            return
+        self._save_settings(
+            replace(self.settings, sync_profile_lighting=active),
+            "Đã bật đồng bộ đèn theo Profile." if active else "Đã tắt đồng bộ đèn theo Profile.",
+        )
+        if active and self.last_snapshot and self.last_snapshot.profile.current:
+            self.led_page.apply_profile_lighting(self.last_snapshot.profile.current)
 
     def _display_changed(self, _row, _parameter) -> None:
         if self._syncing_preferences:

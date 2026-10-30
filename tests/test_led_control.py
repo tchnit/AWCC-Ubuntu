@@ -25,6 +25,13 @@ class LedControlClientTests(unittest.TestCase):
         })
         self.assertTrue(LedControlClient.parse_result("chassis", 0, chassis, "").ok)
 
+        power = json.dumps({
+            "operation": "chassis-apply-frame", "zones": [0],
+            "ack_count": 4, "color_verified": False, "error": "",
+            "transport": "api4-control-session",
+        })
+        self.assertTrue(LedControlClient.parse_result("chassis", 0, power, "").ok)
+
 
 if __name__ == "__main__":
     unittest.main()

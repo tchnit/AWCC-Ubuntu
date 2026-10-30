@@ -17,6 +17,7 @@ import time
 COMMAND = "test-lid-cyan-3s-violet-fallback"
 CONTROL_OUTPUT_COMMAND = "test-lid-control-output-cyan-3s-violet-fallback"
 SESSION_COMMAND = "test-api4-session-lid-cyan-3s-violet-fallback"
+POWER_COMMAND = "test-api4-power-cyan-3s-violet-fallback"
 RGB_COMMAND = "test-api4-front-logo-rgb-2s-violet-fallback"
 STADIUM_COMMAND = "test-api4-stadium-10-19-red-sweep-violet-logo-fallback"
 STADIUM_PALETTE_COMMAND = "test-api4-stadium-10-19-fixed-palette"
@@ -39,13 +40,13 @@ DESCRIPTOR_HASH = "820072bd2329c68c6bb5c3c07272778a63fb8f0c999bcf4cb355e7167eb6c
 def packet(rgb, zone=1):
     if rgb not in (CYAN, VIOLET, RED, GREEN, BLUE, *(rgb for _zone, rgb in STADIUM_PALETTE)):
         raise ValueError("Only the fixed trial colors are allowed.")
-    if zone not in (1, *range(10, 20)):
+    if zone not in (0, 1, *range(10, 20)):
         raise ValueError("Only the reviewed chassis trial zones are allowed.")
     return bytes((0, 3, 0x27, *rgb, 0, 1, zone)) + bytes(25)
 
 
 def applied_packet(rgb, zone):
-    if type(zone) is not int or zone not in (1, *range(10, 20)):
+    if type(zone) is not int or zone not in (0, 1, *range(10, 20)):
         raise ValueError("Only verified chassis zones are allowed.")
     if (type(rgb) is not tuple or len(rgb) != 3
             or any(type(value) is not int or not 0 <= value <= 255 for value in rgb)):
@@ -282,6 +283,37 @@ def api4_session_trial(port, sleep=time.sleep, emit=lambda event: None, monotoni
     return result
 
 
+def api4_power_trial(port, sleep=time.sleep, emit=lambda event: None, monotonic=time.monotonic):
+    def notify(event):
+        try:
+            emit(event)
+        except OSError:
+            pass
+    result = dict(operation="led-api4-power-button-trial", target_candidate=0,
+                  color_verified=False, original_state_restored=False,
+                  fallback_sent=False, error="")
+    attempted = False
+    try:
+        result["initial_status"] = port.status()
+        if result["initial_status"]["status_code"] == 34:
+            raise RuntimeError("Controller reports API v4 busy status 34.")
+        notify(dict(event="cyan-power-session-attempt", zone=0, rgb=CYAN))
+        attempted = True
+        result["cyan_ack"] = port.set_session_color(CYAN, monotonic() + 3, zone=0)
+        sleep(3)
+    except (Exception, KeyboardInterrupt) as exc:
+        result["error"] = str(exc) or type(exc).__name__
+    finally:
+        if attempted:
+            notify(dict(event="violet-power-fallback-attempt", zone=0, rgb=VIOLET))
+            try:
+                result["fallback_ack"] = port.set_session_color(VIOLET, monotonic() + 3, zone=0)
+                result["fallback_sent"] = True
+            except (Exception, KeyboardInterrupt) as exc:
+                result["error"] += f" Fallback failed: {exc}"
+    return result
+
+
 def api4_rgb_trial(port, sleep=time.sleep, emit=lambda event: None, monotonic=time.monotonic):
     def notify(event):
         try:
@@ -399,7 +431,7 @@ def _read_applied_colors(stream):
     if len(colors) != len(data["colors"]):
         raise ValueError("Invalid LED color entry.")
     zones = tuple(zone for zone, _rgb in colors)
-    if zones not in ((1,), tuple(range(10, 20))):
+    if zones not in ((0,), (1,), tuple(range(10, 20))):
         raise ValueError("A complete reviewed chassis region is required.")
     for zone, rgb in colors:
         applied_packet(rgb, zone)
@@ -436,9 +468,9 @@ def api4_logo_morph_trial(port, monotonic=time.monotonic):
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if os.geteuid() != 0 or args not in (["check"], [COMMAND], [CONTROL_OUTPUT_COMMAND],
-                                         [SESSION_COMMAND], [RGB_COMMAND], [STADIUM_COMMAND],
-                                         [STADIUM_PALETTE_COMMAND], [LOGO_MORPH_COMMAND],
-                                         [APPLY_COMMAND]):
+                                         [SESSION_COMMAND], [POWER_COMMAND], [RGB_COMMAND],
+                                         [STADIUM_COMMAND], [STADIUM_PALETTE_COMMAND],
+                                         [LOGO_MORPH_COMMAND], [APPLY_COMMAND]):
         return 64
     lock = None
     port = None
@@ -459,7 +491,7 @@ def main(argv=None):
                 raise RuntimeError("Interrupted; attempting violet fallback.")
             def emit(event):
                 if event["event"] in ("violet-fallback-attempt", "violet-session-fallback-attempt",
-                                      "violet-logo-fallback-attempt"):
+                                      "violet-logo-fallback-attempt", "violet-power-fallback-attempt"):
                     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
                         signal.signal(number, signal.SIG_IGN)
                 print(json.dumps(event), flush=True)
@@ -482,6 +514,9 @@ def main(argv=None):
                 result["transport"] = "api4-control-session"
             elif args == [SESSION_COMMAND]:
                 result = api4_session_trial(port, emit=emit)
+                result["transport"] = "api4-control-session"
+            elif args == [POWER_COMMAND]:
+                result = api4_power_trial(port, emit=emit)
                 result["transport"] = "api4-control-session"
             else:
                 setter = port.set_color_control_output if args == [CONTROL_OUTPUT_COMMAND] else port.set_color
