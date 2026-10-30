@@ -1,5 +1,7 @@
 from pathlib import Path
 import signal
+import io
+import json
 import stat
 import struct
 from types import SimpleNamespace
@@ -11,6 +13,26 @@ from awcc_linux import led_helper as helper
 
 
 class LedHelperTests(unittest.TestCase):
+    def test_apply_frame_accepts_only_complete_reviewed_regions(self):
+        logo = ((1, (1, 2, 3)),)
+        stadium = tuple((zone, (zone, 2, 3)) for zone in range(10, 20))
+        self.assertEqual(helper._read_applied_colors(io.StringIO(
+            json.dumps({"colors": [[1, 1, 2, 3]]}))), logo)
+        self.assertEqual(len(helper._read_applied_colors(io.StringIO(
+            json.dumps({"colors": [[zone, zone, 2, 3]
+                                    for zone in range(10, 20)]})))), 10)
+        for invalid in ({"colors": [[2, 1, 2, 3]]}, {"colors": [[1, -1, 2, 3]]}):
+            with self.assertRaises(ValueError):
+                helper._read_applied_colors(io.StringIO(json.dumps(invalid)))
+
+        port = Mock()
+        port.status.return_value = {"status_code": 0}
+        port.set_applied_colors.return_value = [{}] * 13
+        result = helper.apply_frame(port, stadium, monotonic=Mock(return_value=1))
+        port.set_applied_colors.assert_called_once_with(stadium, 6)
+        self.assertEqual(result["ack_count"], 13)
+        self.assertFalse(result["color_verified"])
+
     def test_opened_node_wrong_identity_or_competitor_closes_without_write(self):
         with tempfile.TemporaryDirectory() as folder:
             node = Path(folder)/"hidraw2"
@@ -102,6 +124,36 @@ class LedHelperTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in send.call_args_list], [
                 helper.control_packet(4), helper.control_packet(1),
                 helper.packet(helper.CYAN), helper.control_packet(3)])
+
+    def test_fixed_logo_morph_packets_are_volatile_and_exact(self):
+        reports = helper.logo_morph_packets()
+        self.assertEqual(len(reports), 5)
+        self.assertTrue(all(len(report) == 34 for report in reports))
+        self.assertEqual(reports[2][:7], bytes.fromhex("00 03 23 01 00 01 01"))
+        self.assertEqual(
+            reports[3][:19],
+            bytes.fromhex("00 03 24 02 07 cf 00 64 ff 00 00 02 07 cf 00 64 00 00 ff"),
+        )
+        controls = tuple(report[4] for report in reports if report[2] == 0x21)
+        self.assertEqual(controls, (4, 1, 3))
+        self.assertTrue({2, 5, 6, 7}.isdisjoint(controls))
+
+    def test_logo_morph_trial_sends_five_reports_once_without_recovery(self):
+        port = Mock()
+        port.status.return_value = {"status_code": 33}
+        port.set_logo_morph.return_value = [{}] * 5
+        result = helper.api4_logo_morph_trial(port, monotonic=Mock(return_value=1))
+        port.set_logo_morph.assert_called_once_with(6)
+        self.assertEqual(result["ack_count"], 5)
+        self.assertFalse(result["effect_verified"])
+        self.assertFalse(result["recovery_requested"])
+        self.assertFalse(result["persistence_requested"])
+
+        port.reset_mock()
+        port.status.return_value = {"status_code": 34}
+        result = helper.api4_logo_morph_trial(port)
+        self.assertIn("busy", result["error"])
+        port.set_logo_morph.assert_not_called()
 
     def test_api4_busy_status_never_writes_and_failure_still_falls_back(self):
         port = Mock()
@@ -221,6 +273,13 @@ class LedHelperTests(unittest.TestCase):
             trial.assert_called_once()
             self.assertEqual(result["transport"], "api4-control-session")
 
+    def test_logo_morph_command_dispatches_only_fixed_trial(self):
+        result = {"error": ""}
+        with patch.object(helper.os,"geteuid",return_value=0), patch.object(helper,"protected_fd",return_value=123), patch.object(helper.os,"close"), patch.object(helper.fcntl,"flock"), patch.object(helper,"ChassisPort"), patch.object(helper,"api4_logo_morph_trial",return_value=result) as trial, patch.object(helper.signal,"signal"), patch("builtins.print"):
+            self.assertEqual(helper.main([helper.LOGO_MORPH_COMMAND]), 0)
+            trial.assert_called_once()
+            self.assertEqual(result["transport"], "api4-control-session")
+
     def test_initial_failure_interrupt_and_broken_log_still_attempt_fallback(self):
         for failure in (OSError("write failed"), KeyboardInterrupt()):
             port = Mock()
@@ -245,11 +304,22 @@ class LedHelperTests(unittest.TestCase):
             for args in ([], ["session"], ["raw"], [helper.COMMAND,"extra"],
                          [helper.CONTROL_OUTPUT_COMMAND,"extra"], [helper.SESSION_COMMAND,"extra"],
                          [helper.RGB_COMMAND,"extra"], [helper.STADIUM_COMMAND,"extra"],
-                         [helper.STADIUM_PALETTE_COMMAND,"extra"]):
+                         [helper.STADIUM_PALETTE_COMMAND,"extra"],
+                         [helper.LOGO_MORPH_COMMAND,"extra"]):
                 self.assertEqual(helper.main(args), 64)
             port.assert_not_called()
         with patch.object(helper.os, "geteuid", return_value=1000), patch.object(helper, "ChassisPort") as port:
             self.assertEqual(helper.main([helper.COMMAND]), 64)
+            port.assert_not_called()
+
+        with patch.object(helper.os, "geteuid", return_value=0), \
+                patch.object(helper, "protected_fd", return_value=123), \
+                patch.object(helper.fcntl, "flock"), \
+                patch.object(helper.os, "close"), \
+                patch.object(helper.sys, "stdin", io.StringIO('{"colors":[]}')), \
+                patch.object(helper, "ChassisPort") as port, \
+                patch("builtins.print"):
+            self.assertEqual(helper.main([helper.APPLY_COMMAND]), 1)
             port.assert_not_called()
 
     def test_check_does_not_write_and_expired_preflight_aborts(self):

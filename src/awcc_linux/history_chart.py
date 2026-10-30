@@ -24,6 +24,18 @@ SECTIONS = (
 )
 
 
+def _xft_dpi() -> int:
+    settings = Gtk.Settings.get_default()
+    if settings is not None:
+        try:
+            dpi = settings.get_property("gtk-xft-dpi")
+            if isinstance(dpi, (int, float)) and dpi > 0:
+                return int(dpi)
+        except (TypeError, ValueError):
+            pass
+    return 96 * 1024
+
+
 class HistoryPlot(Gtk.Widget):
     def __init__(self, history: TelemetryHistory, group: str, unit: str, sources: tuple) -> None:
         super().__init__()
@@ -62,11 +74,11 @@ class HistoryPlot(Gtk.Widget):
         surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width * scale, height * scale)
         context = cairo.Context(surface)
         context.scale(scale, scale)
-        font_scale = max(1, Gtk.Settings.get_default().get_property("gtk-xft-dpi") / (96 * 1024))
+        font_scale = max(1, _xft_dpi() / (96 * 1024))
         context.select_font_face("Sans")
         context.set_font_size(12 * font_scale)
         _, foreground = self.get_style_context().lookup_color("window_fg_color")
-        fg = (foreground.red, foreground.green, foreground.blue)
+        fg = (foreground.red, foreground.green, foreground.blue) if foreground is not None else (1.0, 1.0, 1.0)
         data = self.series(now)
         values = [value for segments in data.values() for segment in segments for _, value in segment]
         minimum = min([0, *values])
@@ -142,8 +154,15 @@ class HistoryPlot(Gtk.Widget):
         if width <= 0 or height <= 0:
             return
         _, foreground = self.get_style_context().lookup_color("window_fg_color")
-        key = (width, height, self.get_scale_factor(), foreground.to_string(),
-               Gtk.Settings.get_default().get_property("gtk-xft-dpi"), self.colors, self.history.seconds)
+        key = (
+            width,
+            height,
+            self.get_scale_factor(),
+            foreground.to_string() if foreground is not None else "",
+            _xft_dpi(),
+            self.colors,
+            self.history.seconds,
+        )
         # Scrolling snapshots the same plot repeatedly; rasterize only after data or style changes.
         if self._texture is None or self._texture_key != key:
             surface = self.render(width, height, time.clock_gettime(HISTORY_CLOCK))

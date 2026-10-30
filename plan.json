@@ -1,58 +1,158 @@
 {
-  "objective": "Create one bounded, photo-friendly color pattern for the exact 0d62:babc keyboard controller, then derive the physical key mapping from the operator's photograph.",
-  "mode": "static-analysis-first-hardware-write-gated",
+  "objective": "Map the x17 R1 BABC keyboard, deploy guarded one-frame LED writes, verify one bounded native logo Morph, and preserve an evidence-labelled AI handoff.",
+  "mode": "approved-bounded-hardware-trial",
   "safety_constraints": [
-    "Do not reuse the 0d62:cabc key map or packets on the 0d62:babc controller.",
-    "Do not send exploratory, arbitrary, persistent, startup, firmware, flash, or save commands.",
-    "Do not detach drivers or modify kernel, udev, services, permissions, or fan/profile helpers.",
-    "Any real write must be a fixed reviewed command with an exact device identity, deadline, lock, competing-handle check, and stated recovery behavior.",
-    "Require explicit approval after the exact BABC packet sequence and visible pattern are known."
+    "Do not install or invoke the new high-ID command until its exact report count, timing, and recovery limitation have been presented and explicitly approved.",
+    "Keep the production fan-control gate closed and preserve all backend and helper contracts.",
+    "Treat Agy output as advisory and independently review code and test evidence before accepting it.",
+    "Do not send arbitrary indices, colors, retries, save, startup, firmware, flash, fan, profile, or unrelated hardware commands.",
+    "On interruption or failure, stop remaining mapping frames and attempt one fixed cyan frame covering IDs 0-135."
   ],
   "steps": [
     {
       "id": 1,
-      "goal": "Confirm the exact keyboard identity and separate known evidence from the incompatible CABC map.",
-      "tools": ["tools/check-led-devices.py", "PROJECT_STATUS.md", "local research artifacts"],
-      "acceptance": "The plan targets only 0d62:babc and makes no inferred key-index claim.",
+      "goal": "Recheck the current machine, keyboard identity, descriptor, competing handles, and installed-helper state read-only.",
+      "tools": ["tools/check-led-devices.py", "stat", "sha256sum", "keyboard helper preflight"],
+      "acceptance": "Exactly one reviewed internal 0d62:babc device matches the pinned x17 R1, BIOS, kernel, interface, node ownership, and descriptor hash, with no competing handle.",
       "status": "completed",
-      "result": "Passive inventory identifies one 0d62:babc DELL Technologies Keyboard with a 154-byte descriptor; the available x17 R1 map targets 0d62:cabc and is excluded."
+      "result": "Passive inventory found exactly one 0d62:babc at internal interface 3-9:1.0 with the pinned 154-byte descriptor hash; x17 R1, BIOS 1.27.0, kernel 7.0.0-38, root-only character node, and no competing handle all matched. The helper was not yet installed and no feature report was sent."
     },
     {
       "id": 2,
-      "goal": "Find an exact-BABC static protocol source sufficient to construct a non-persistent all-key photo pattern.",
-      "tools": ["rg", "static binary/source review", "primary-source web search"],
-      "acceptance": "Packet format, report path, zone/index domain, and non-persistent semantics are supported by exact-device evidence rather than analogy.",
+      "goal": "Install only the reviewed fixed helper, wrapper, and PolicyKit action with backups.",
+      "tools": ["tools/install-keyboard-led-helper.sh"],
+      "acceptance": "Installed files match reviewed source payloads and the installer itself sends no HID report.",
       "status": "completed",
-      "result": "The exact local BABC descriptor declares the API-v5 0xCC/64-byte feature transport used by upstream for Darfon controllers. No current BABC device-table entry exists, so no physical mapping is claimed; the CABC x17 table only bounds a discovery range of indices 0-95."
+      "result": "Installed the three reviewed files with root ownership and expected modes; source and installed SHA-256 values match. Backup: /var/backups/awcc-keyboard-led-helper.19aKPD. Installed preflight returned hardware_writes=false and mapping_verified=false."
     },
     {
       "id": 3,
-      "goal": "Implement the smallest fixed helper command and mock tests only if step 2 succeeds.",
-      "tools": ["apply_patch", "unittest"],
-      "acceptance": "The helper accepts no user packet/index/color input and rejects every device identity except the reviewed BABC controller.",
+      "goal": "Run the fixed three-frame mapping trial once while the operator photographs each 15-second frame.",
+      "tools": ["test-babc-photo-map-3x15s-cyan-final"],
+      "acceptance": "The helper reports its bounded host-side outcome, attempts cyan final once, and no result is called hardware validation without the photographs.",
       "status": "completed",
-      "result": "Added a separate fixed BABC helper, wrapper, PolicyKit action, rollback installer, nine focused mock tests, and a protocol/safety note. Three base-5 color frames uniquely encode indices 0-95 for photographs, then one cyan final frame runs. The final full 570-test no-write suite passed in 32.946s. Nothing was installed or sent to the keyboard."
+      "result": "The first run completed host-side. After a fresh no-write preflight, the explicitly requested identical repeat also completed: all three 15-second frames and cyan final returned 13 acknowledgements with ioctl_return=64, exit 0, empty error, final_cyan_sent=true, and color_verified=false. No further report was sent."
     },
     {
       "id": 4,
-      "goal": "Present the exact visible pattern, write count, duration, and recovery limitation for explicit approval.",
-      "tools": ["plan.json", "chat confirmation"],
-      "acceptance": "The operator explicitly approves the precise bounded write after reviewing its risks.",
-      "status": "blocked_pending_explicit_approval"
+      "goal": "Decode the three photographs into an exact BABC key map and add focused mock/frontend tests.",
+      "tools": ["image inspection", "apply_patch", "unittest"],
+      "acceptance": "Every mapped key is traceable to the photographed color tuple; accessibility and hardware gates remain unchanged.",
+      "status": "completed",
+      "result": "The complete photo tuple verifies 73 unique BABC logical key IDs in the tested 0-95 range. Integrated them as preview metadata, corrected the photographed media-column order, preserved existing positional draft keys, marked the up arrow and bottom row unverified, and added a focused regression test. Focused tests passed 8/8 and the full required no-write suite passed 577/577 in 38.262s. No additional hardware report was sent."
     },
     {
       "id": 5,
-      "goal": "Run the approved fixed command once and collect the operator's photograph.",
-      "tools": ["reviewed helper", "operator photograph"],
-      "acceptance": "Host output is recorded without calling it hardware verification, and the photo visibly distinguishes candidate indices for mapping.",
-      "status": "pending"
+      "goal": "Prepare a second fixed helper command that encodes only candidate IDs 96-135 in three photo frames and attempts cyan recovery for IDs 0-135.",
+      "tools": ["Agy read-only review", "apply_patch", "mock unittest"],
+      "acceptance": "The command accepts no arbitrary IDs or colors, has bounded deadlines and no retry/save/startup/firmware path, and remains unreachable without its exact command token.",
+      "status": "completed",
+      "result": "Added one exact command for IDs 96-135 with three unique base-5 frames and a fixed cyan recovery frame for IDs 0-135. The old command is unchanged. The new path totals 43 fixed feature reports, accepts no arbitrary ID/color input, and remains uninstalled. Agy returned exit 0/status SUCCESS but an empty response after its 180-second timeout, so no Agy conclusion was used. Focused mock tests passed 9/9."
     },
     {
       "id": 6,
-      "goal": "Derive and test the frontend mapping from the photograph without changing hardware contracts.",
-      "tools": ["image inspection", "apply_patch", "unittest", "render_controls.py"],
-      "acceptance": "The mapping is traceable to the photo, preserves accessibility and existing safety boundaries, and passes no-write tests.",
-      "status": "pending"
+      "goal": "Run focused tests and the complete required no-write suite, then document exact report count, timing, and recovery limitations.",
+      "tools": ["unittest", "git diff --check", "documentation review"],
+      "acceptance": "All tests pass without opening HID or installing software; the proposed physical action is stated precisely.",
+      "status": "completed",
+      "result": "Focused keyboard-helper tests passed 9/9. The complete required no-write suite passed 577/577 in 36.262 seconds. JSON validation and diff whitespace checks passed. No helper was installed, no HID node was opened, and no hardware report was sent."
+    },
+    {
+      "id": 7,
+      "goal": "After explicit operator approval only, install the reviewed helper and run the fixed high-ID trial once while the operator photographs the three frames.",
+      "tools": ["tools/install-keyboard-led-helper.sh", "installed helper preflight", "fixed high-ID command"],
+      "acceptance": "Fresh identity/safety preflight passes, the bounded command runs once, cyan recovery is attempted once, and photographs—not host acknowledgements—determine the mapping.",
+      "status": "completed_awaiting_photographs",
+      "result": "The operator explicitly approved 'phê duyệt chạy mapping ID 96–135'. Passive identity and installed-helper checks passed; backup /var/backups/awcc-keyboard-led-helper.V1ywIr was created and installed/source hashes matched. One fixed run exited 0 with frame acknowledgements 9/9, 9/9, 9/9 and cyan recovery 16/16, all ioctl_return=64, empty error, and final_cyan_sent=true. Post-run passive inventory was unchanged and the three-minute kernel query had no matching entries. This is host evidence only; physical mapping awaits the three photographs."
+    },
+    {
+      "id": 8,
+      "goal": "Decode the three high-ID photographs and integrate only physically verified IDs for the remaining keyboard zones.",
+      "tools": ["image inspection", "apply_patch", "focused unittest", "full no-write suite"],
+      "acceptance": "Every added BABC ID is traceable to its three-color tuple; keys without an independent LED receive no invented ID and no further hardware write is inferred.",
+      "status": "completed",
+      "result": "The three replacement photographs decode 11 remaining lit zones: Left Ctrl100, Fn101, Left Windows103, Left Alt104, Menu/WinLock109, Right Alt111, Right Ctrl112, Up114, Left133, Down134, and Right135. Left Windows103 is a photographed BABC difference from the CABC reference ID102. Space stayed dark in all frames; the operator confirmed that it has no independent LED. Integrated all 84 illuminated zones while intentionally preserving Space as None; no further report was sent. After the final classification update, focused LED-page tests passed 8/8 and the complete required no-write suite passed 577/577 in 36.160 seconds."
+    },
+    {
+      "id": 9,
+      "goal": "Add, validate, install, and run one fixed frame assigning a distinct RGB value to every ID 0-135 for 15 seconds, followed by one cyan recovery frame for the same IDs.",
+      "tools": ["apply_patch", "mock unittest", "full no-write suite", "installed-helper hash/preflight", "fixed 136-color command"],
+      "acceptance": "Exactly 136 fixed unique RGB values are encoded for IDs 0-135; no arbitrary arguments, save/startup/firmware command, or retry is added; fresh preflight passes; the command runs once; cyan recovery is attempted once; host acknowledgements are not called visual validation.",
+      "status": "completed_awaiting_photograph",
+      "result": "Added the exact command test-babc-unique-0-135-15s-cyan-final. Its fixed HSV wheel contains 136 unique RGB tuples for IDs 0-135 and excludes cyan; the color frame and cyan frame contain 16 feature reports each. Focused helper tests passed 9/9 and the full no-write suite passed 577/577 in 36.442 seconds. Installed all three reviewed files after backup /var/backups/awcc-keyboard-led-helper.zoT0Lc; installed/source hashes matched and preflight reported hardware_writes=false. The command ran exactly once: color ACK 16/16, cyan ACK 16/16, all ioctl_return=64, exit 0, empty error, and final_cyan_sent=true. Post-run passive inventory was unchanged and the three-minute kernel query returned no matching warning. This is host evidence only; the operator photograph is required for visual confirmation."
+    },
+    {
+      "id": 10,
+      "goal": "Add, validate, install, and run exactly one fixed 136-color frame for IDs 0-135 without automatic cyan recovery, as explicitly requested.",
+      "tools": ["apply_patch", "mock unittest", "full no-write suite", "installed-helper hash/preflight", "fixed no-recovery command"],
+      "acceptance": "The new exact token sends UNIQUE_FRAME once, never calls a second frame on success/failure/interruption, accepts no arbitrary input, and adds no retry/save/startup/firmware/flash path; fresh preflight passes and the command runs once only.",
+      "status": "completed_awaiting_photograph",
+      "result": "Added exact token test-babc-unique-0-135-no-recovery. The dedicated path calls UNIQUE_FRAME once and has no sleep or recovery call; regressions cover both success and frame failure. Focused helper tests passed 10/10 and the full no-write suite passed 578/578 in 36.169 seconds. Passive identity checks matched the reviewed BABC device. Installed after backup /var/backups/awcc-keyboard-led-helper.CjviPn; installed/source hashes matched and fresh preflight reported hardware_writes=false. Ran exactly once: 16/16 host acknowledgements, all ioctl_return=64, exit 0, empty error, recovery_requested=false, and final_cyan_sent=false. Post-run passive inventory remained unchanged and the three-minute kernel query returned no matching warning. No subsequent report was sent; the colors were intentionally left active for the operator photograph."
+    },
+    {
+      "id": 11,
+      "goal": "Independently review and validate the worker-reported dynamic LED preview frontend changes without issuing any hardware command.",
+      "tools": ["git diff", "static call-path review", "focused unittest", "full no-write suite", "installed desktop smoke review"],
+      "acceptance": "Effects remain GTK preview-only, timer lifecycle is bounded and cleaned up, Space remains unlit, keyboard/narrow-window accessibility contracts remain intact, and all required no-write tests pass.",
+      "status": "completed",
+      "result": "Independently verified that the stored photograph exists and matches SHA-256 5b10e795751fa6ab6c7b311ddd97144dcdeea32747f21ef1bbbd75be9c4e178d; visual inspection confirms the expected HSV progression across 84 illuminated zones with Space dark. Static review confirms the effects terminate in GTK CSS/SVG preview and have no helper, subprocess, or hardware path. Found that unmap stopped the timer without a corresponding remap resume; added map-time resume guarded by the active switch and non-static effect plus a focused regression. LED/UI tests passed 120/120 and the full no-write suite passed 584/584 in 38.751 seconds. The installed desktop remains the worker build and is one source revision behind this resume fix; it was not reinstalled or relaunched, and no hardware report was sent."
+    },
+    {
+      "id": 12,
+      "goal": "With explicit operator permission, reinstall only the unprivileged desktop package containing the reviewed animation-resume fix and verify the installed payload.",
+      "tools": ["tools/install-desktop.sh", "sha256sum", "short installed-app smoke test"],
+      "acceptance": "Installer exits 0 without changing privileged helpers; installed led_page.py and ui.py match source; the installed application remains healthy during a bounded no-write startup smoke test and is then terminated by the test timeout.",
+      "status": "completed",
+      "result": "After the operator replied 'cho phép', tools/install-desktop.sh exited 0 and explicitly left the privileged helper unchanged. Installed led_page.py and ui.py hashes match source exactly (6b122a712c55f843eaf32e67bfc016932b35afbbcbfe219415a168879f0a9af0 and 955f2a2849977bd55a77b11e5c2ebc8e8043f7f28cc4e707b4648697bdfb50b5). The installed launcher --help exited 0. A bounded no-write startup produced no error, remained alive for the full 6-second observation window, and was intentionally terminated by timeout with expected exit 124; no process remained. No hardware command was issued."
+    },
+    {
+      "id": 13,
+      "goal": "Design the smallest guarded production path that lets the LED page apply an operator-selected color frame to verified BABC keyboard and chassis zones without enabling continuous animation writes.",
+      "tools": ["read-only Agy code search", "static architecture review", "mock-only implementation and tests", "full no-write suite"],
+      "acceptance": "The design reuses verified mappings and privilege boundaries; keeps Space unmapped; provides an explicit disabled reason when unavailable; performs no startup/autosave write; does not stream preview frames; validates payloads at the helper boundary; and no hardware command, installer, or helper replacement runs without a separately presented exact action and recovery plan.",
+      "status": "completed",
+      "result": "Implemented and subsequently deployed the one-frame path for exactly one selected verified region: all 84 BABC keyboard IDs, logo ID1, or Stadium IDs10-19. Space and the unverified power-button preview have no transport. Dynamic effects can be captured as one snapshot but the 30 FPS timer never streams to HID. The client requires exact root-protected wrappers/modules; helpers validate bounded JSON, duplicate/unknown fields, complete zone order, RGB integers, identity/descriptor, lock, competing handles, and deadlines. There is no retry, startup/autosave write, firmware save, read-back claim, or automatic recovery. Focused LED/helper tests passed 54/54, integrated UI tests 106/106, and the full no-write suite passed 588/588 in 39.540 seconds. Agy exited 0/status SUCCESS but returned no usable response after timeout, so no Agy conclusion was accepted. Deployment evidence is recorded in step 14; no HID device/report was opened or sent during deployment."
+    },
+    {
+      "id": 14,
+      "goal": "After separate explicit approval, deploy the reviewed one-frame LED candidate without sending a hardware frame.",
+      "tools": ["tools/install-led-helper.sh", "tools/install-keyboard-led-helper.sh", "tools/install-desktop.sh", "read-only ownership/hash checks", "bounded no-write desktop smoke"],
+      "acceptance": "Both installers create recoverable /var/backups snapshots; root modules/wrappers/policies and user desktop match source; the installed UI shows the one-frame action and disabled reasons correctly; no helper command that opens HID and no LED report runs during deployment.",
+      "status": "completed",
+      "result": "After the operator explicitly approved the presented deployment and rollback plan with 'phê duyệt', the running app was stopped and the user desktop was backed up to /home/merlin/.local/share/awcc-led-one-frame-backup.9NHb4e. The chassis and keyboard installers exited 0 and created /var/backups/awcc-led-helper.T8JDBi and /var/backups/awcc-keyboard-led-helper.Ox6A08. All six root module/wrapper/policy files match source hashes with root:root ownership and modes 0644/0755 as intended; installed led_control.py and led_page.py also match source. Launcher --help exited 0. A bounded six-second no-write startup produced no stderr and ended with the expected timeout exit 124, after which the application was relaunched as active user service awcc-led-gui.service with PID 389421. No helper command that opens HID and no LED report ran during deployment."
+    },
+    {
+      "id": 15,
+      "goal": "Resolve native AlienFX effect action, tempo, duration, loop, and volatile-play encodings from existing static evidence without opening HID or changing the installed system.",
+      "tools": ["Agy read-only code search", "static DLL/report review", "upstream source artifacts already recorded in the workspace"],
+      "acceptance": "Every proposed byte is traced to a reviewed source or clearly marked unresolved; save/default/startup/erase/EEPROM routes are excluded; no hardware command or installer runs.",
+      "status": "completed",
+      "result": "The exact local LightFX emulator DLL and pinned AlienFX-Tools source agree on the API-v4 action record type/phase/opcode/tempo/RGB layout and the d0 dc cf dc 82 ac e8 opcode table; Morph is type02/opcodeCF. OpenRGB independently confirms type02, zone-select23, add-action24, volatile slotFFFF, and finish/play versus EEPROM slot0061. The local DLL encoding was selected for this exact machine. Agy exited0/status SUCCESS but returned no usable response after timeout, so no Agy conclusion was accepted. No HID or installer ran."
+    },
+    {
+      "id": 16,
+      "goal": "Implement the smallest offline native-effect packet encoder and mock regressions for one volatile two-color logo effect.",
+      "tools": ["apply_patch", "focused unittest", "full no-write suite"],
+      "acceptance": "The encoder accepts only the reviewed fixed effect parameters, cannot reach persistence commands, and exact report bytes are covered by tests without opening HID.",
+      "status": "completed",
+      "result": "Added a fixed offline encoder and a source-only helper command for exactly one volatile red/blue Morph on verified logo ID1. The five-report sequence is removeFFFF, newFFFF, select ID1 loop, add two Morph actions (type02, phase07, opcodeCF, tempo64, red then blue), finish/playFFFF. It accepts no arguments and contains no save/default/startup/EEPROM/erase, retry, recovery, or stream path. Focused tests passed35/35 and the full no-write suite passed592/592 in48.356s. Nothing was installed or sent."
+    },
+    {
+      "id": 17,
+      "goal": "Present the exact volatile logo-effect trial, report count, timing, state impact, and stop plan for separate explicit approval before any real write.",
+      "tools": ["reviewed trial specification only"],
+      "acceptance": "No real write occurs until the operator explicitly approves the exact finalized trial after reviewing its scope.",
+      "status": "completed",
+      "result": "After the operator explicitly replied 'phê duyệt', passive checks matched x17 R1, BIOS1.27.0, kernel7.0.0-38, internal chassis controller3-4:1.0, and the pinned descriptor; no competing lighting process was found. Installation created backup /var/backups/awcc-led-helper.ZHhlQ3. Source/installed module hash 80f83615c9a04b0a24b8404dfadb0a5b792b41b5cc5d8ab521a3a96fc15a0a4b matched with root:root0644 module/policy and0755 wrapper. The exact command ran once and exited0 with operation led-api4-logo-red-blue-morph, target1, ack_count5, empty error, recovery_requested=false, and persistence_requested=false. Passive post-check found no relevant kernel message and unchanged device identity/descriptor. No second report or recovery was sent. The app was reopened as awcc-led-gui.service PID411063. The operator then visually confirmed that logo ID1 is changing color, establishing working volatile API-v4 Morph playback on this tested machine."
+    },
+    {
+      "id": 18,
+      "goal": "Save a concise AI handoff report for the verified keyboard map, guarded write paths, and native logo Morph result.",
+      "tools": ["Agy read-only documentation review", "apply_patch", "json validation", "git diff --check"],
+      "acceptance": "A future AI can distinguish observed hardware facts from transport evidence and unverified hypotheses, locate the canonical source/tests, and see that no new hardware write occurred.",
+      "status": "completed",
+      "result": "Created docs/AI_HANDOFF_LED_2026-10-30.md as the canonical short handoff, linked it from PROJECT_STATUS.md, and logged the decision in TASK_LOG.md. It records exact verified mappings, evidence labels, native Morph bytes/command references, current installed/source hashes, safety boundaries, and unresolved items. Agy was invoked for read-only structure review, but its response was not captured as a valid exit-0/status-SUCCESS result, so no Agy conclusion was accepted. Codex independently verified the document and links. Only read-only state checks were performed; no HID device was opened and no LED report was sent."
     }
-  ]
+  ],
+  "authorization": "Earlier bounded trials were separately approved and completed. For step 10, after being told that colors may remain partial or complete until another write/reset and that no automatic recovery will occur, the operator explicitly authorized: 'phê duyệt chạy một frame 136 màu không tự phục hồi'. This authorized exactly one fixed no-recovery run after implementation, tests, installation, and fresh preflight. For step 12, the operator explicitly replied 'cho phép' to the proposed user-scope desktop reinstall and bounded no-write smoke test; this did not authorize any privileged-helper or hardware operation. The operator then asked 'bắt đầu cho phép phần mềm ghi vào thật', authorizing the guarded source candidate in step 13. After receiving the exact root deployment and rollback plan, the operator explicitly replied 'phê duyệt' for step 14. Step 14 excluded opening HID or sending any LED report. For step 17, after receiving the exact one-status-plus-five-report volatile logo Morph scope, no-recovery behavior, and partial-session risk, the operator explicitly replied 'phê duyệt'. This authorizes one install and exactly one invocation of test-api4-logo-red-blue-morph-no-recovery."
 }

@@ -3,8 +3,8 @@
 <policyconfig>
   <vendor>Alienware Control Center for Linux</vendor>
   <action id="io.github.awcclinux.ControlCenter.led-lid-trial">
-    <description>Run the fixed Alienware lid LED trial</description>
-    <message>Authenticate the fixed cyan-to-violet chassis LED trial</message>
+    <description>Control verified Alienware chassis LED zones</description>
+    <message>Authenticate a one-frame write to verified chassis LED zones</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

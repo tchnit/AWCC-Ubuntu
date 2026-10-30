@@ -105,11 +105,14 @@ không mô tả trạng thái cài đặt hiện tại của một máy khác.
 
 ## Tính năng
 
-- Tab LED có studio phối màu tĩnh chỉ xem trước: từng phím, nút nguồn, logo
+- Tab LED có studio phối màu và hiệu ứng xem trước: từng phím, nút nguồn, logo
   Alien ID1 và10 vùng Stadium thật ID10–19 theo chiều kim đồng hồ; không có
-  Touchpad LED. Lưu/mở một
-  bản nháp có tên trên máy, không tự áp màu khi khởi động và không ghi phần
-  cứng. Xem [phạm vi giao diện](docs/LED_UI_DESIGN.md).
+  Touchpad LED. Lưu/mở một bản nháp có tên trên máy và không tự áp màu khi
+  khởi động. Source có đường gửi thủ công đúng một frame cho 84 vùng bàn phím,
+  logo hoặc Stadium; Space/nút nguồn không được suy diễn mapping và hiệu ứng
+  30FPS không stream xuống HID. Helper/desktop đã được cài sau khi sao lưu và
+  kiểm tra hash;quá trình cài đặt không gửi frame LED.
+  Xem [phạm vi giao diện](docs/LED_UI_DESIGN.md).
 
 - Cuộn không bị kéo ngược khi telemetry cập nhật; biểu đồ dùng lại texture giữa các mẫu.
 - Giao diện gaming với nền đen xanh, viền neon theo màu nhấn, menu nổi bật

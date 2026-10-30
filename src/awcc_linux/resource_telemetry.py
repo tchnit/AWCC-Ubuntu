@@ -29,6 +29,7 @@ class ResourceMetrics:
 class DashboardSnapshot:
     hardware: SystemSnapshot
     resources: ResourceMetrics
+    monotonic_at: float | None = None
 
 
 def _read(path: Path) -> str:

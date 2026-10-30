@@ -161,9 +161,11 @@ class Dashboard(Gtk.ScrolledWindow):
         self.style_manager = Adw.StyleManager.get_default()
         self.previous_color_scheme = self.style_manager.get_color_scheme()
         self.color_provider = Gtk.CssProvider()
-        Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(), self.color_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
-        )
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(
+                display, self.color_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
+            )
         self.last_snapshot: SystemSnapshot | None = None
         self.pending_preset: str | None = None
         self.refresh_source_id: int | None = None
@@ -718,7 +720,7 @@ class Dashboard(Gtk.ScrolledWindow):
         self.poller.request(self._snapshot_ready, self._snapshot_failed)
 
     def _read_snapshot(self) -> DashboardSnapshot:
-        return DashboardSnapshot(self.backend.snapshot(), self.resource_reader.read())
+        return DashboardSnapshot(self.backend.snapshot(), self.resource_reader.read(), monotonic_at=time.monotonic())
 
     def _snapshot_ready(self, snapshot: DashboardSnapshot) -> None:
         if self.closed:
@@ -727,12 +729,17 @@ class Dashboard(Gtk.ScrolledWindow):
         self.last_snapshot = snapshot.hardware
         self.resources = snapshot.resources
         self._snapshot_error = False
-        age = max(0.0, (datetime.now().astimezone() - snapshot.hardware.captured_at).total_seconds())
+        hardware_age = max(0.0, (datetime.now().astimezone() - snapshot.hardware.captured_at).total_seconds())
         now = time.monotonic()
-        self.snapshot_deadline = now + SNAPSHOT_MAX_AGE_SECONDS - age
+        delivery_delay = max(0.0, now - snapshot.monotonic_at) if snapshot.monotonic_at is not None else hardware_age
+        self.snapshot_deadline = now + SNAPSHOT_MAX_AGE_SECONDS - hardware_age
         fresh = not self.snapshot_stale
         sample_at = time.clock_gettime(HISTORY_CLOCK)
-        self.history_chart.history.append(snapshot if fresh else None, sample_at - age if fresh else sample_at)
+        target_at = sample_at - delivery_delay if fresh else sample_at
+        last_sample = self.history_chart.history.samples[-1][0] if self.history_chart.history.samples else None
+        if last_sample is not None and target_at <= last_sample:
+            target_at = last_sample + 0.0001
+        self.history_chart.history.append(snapshot if fresh else None, target_at)
         warnings = snapshot.hardware.warnings
         self.data_status_label.set_text(
             f"Cập nhật {snapshot.hardware.captured_at.astimezone():%H:%M:%S}"
@@ -761,7 +768,9 @@ class Dashboard(Gtk.ScrolledWindow):
             return False
         self.closed = True
         self.style_manager.disconnect(self.theme_signal)
-        Gtk.StyleContext.remove_provider_for_display(Gdk.Display.get_default(), self.color_provider)
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.remove_provider_for_display(display, self.color_provider)
         self.style_manager.set_color_scheme(self.previous_color_scheme)
         if self.fan_confirmation is not None:
             self.fan_confirmation.close()
@@ -769,6 +778,8 @@ class Dashboard(Gtk.ScrolledWindow):
         self.fan_client.close()
         self.max_speed_client.close()
         self.poller.close()
+        if hasattr(self, "led_page") and hasattr(self.led_page, "close"):
+            self.led_page.close()
         for source in (self.refresh_source_id, self.scroll_restore_source_id):
             if source is not None:
                 GLib.source_remove(source)
@@ -981,8 +992,18 @@ class Dashboard(Gtk.ScrolledWindow):
         self._sync_max_speed_motion()
 
     def _sync_max_speed_motion(self):
-        animate = (self.settings.animate_fans and Gtk.Settings.get_default().get_property("gtk-enable-animations")
-                   and self.max_speed_button.get_sensitive() and not self.max_speed_client.busy)
+        settings = Gtk.Settings.get_default()
+        system_animations = (
+            bool(settings.get_property("gtk-enable-animations"))
+            if settings is not None
+            else True
+        )
+        animate = (
+            self.settings.animate_fans
+            and system_animations
+            and self.max_speed_button.get_sensitive()
+            and not self.max_speed_client.busy
+        )
         if animate:
             self.max_speed_button.add_css_class("nitro-motion")
         else:
@@ -1329,11 +1350,20 @@ class Dashboard(Gtk.ScrolledWindow):
     def _display_changed(self, _row, _parameter) -> None:
         if self._syncing_preferences:
             return
+        color_idx = self.color_row.get_selected()
+        theme_idx = self.theme_row.get_selected()
+        history_idx = self.history_row.get_selected()
+        if (
+            color_idx >= len(ACCENT_OPTIONS)
+            or theme_idx >= len(THEME_OPTIONS)
+            or history_idx >= len(HISTORY_OPTIONS)
+        ):
+            return
         selected = replace(
             self.settings,
-            accent_color=ACCENT_OPTIONS[self.color_row.get_selected()][0],
-            theme=THEME_OPTIONS[self.theme_row.get_selected()][0],
-            history_seconds=HISTORY_OPTIONS[self.history_row.get_selected()],
+            accent_color=ACCENT_OPTIONS[color_idx][0],
+            theme=THEME_OPTIONS[theme_idx][0],
+            history_seconds=HISTORY_OPTIONS[history_idx],
             animate_fans=self.animation_row.get_active(),
         )
         if selected == self.settings:

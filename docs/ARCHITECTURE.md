@@ -1,9 +1,14 @@
 # Kiến trúc
 
-LED frontend: `LedPage` → `LedDraftStore` chỉ lưu/mở JSON user scope, không
-có transport phần cứng hoặc gọi helper. Layout US85 và Stadium minh họa có
-version riêng; mở bản nháp chỉ khôi phục preview. Không tự load/apply khi mở
-app. Xem [thiết kế LED](LED_UI_DESIGN.md).
+LED frontend: `LedPage` → `LedDraftStore` lưu/mở JSON user scope; mở bản nháp
+chỉ khôi phục preview và không tự load/apply khi mở app. Một nút riêng gửi đúng
+một snapshot của vùng đang chọn qua `LedControlClient` → PolicyKit helper:
+84 ID BABC đã xác minh,logo ID1,hoặc Stadium ID10–19. Root helper kiểm tra lại
+schema,kích thước,thứ tự zone,machine/BIOS/kernel/USB/descriptor,lock và
+competing handle. Space,nút nguồn và zone chưa xác minh không có đường ghi.
+Preview động30FPS chỉ tạo CSS; mỗi lần bấm chỉ chụp một frame,không stream,
+retry,autosave,startup apply,firmware save hay tự khôi phục. Source candidate
+chưa được cài. Xem [thiết kế LED](LED_UI_DESIGN.md).
 
 Max Speed one-shot (đã cài28/10):button trang Quạt → MaxSpeedClient →
 PolicyKit helper riêng → cùng singleton → bốn ghi SMM255 cố định. Không vào

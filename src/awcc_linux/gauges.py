@@ -19,6 +19,11 @@ def valid(value) -> bool:
     return value is not None and math.isfinite(value) and value >= 0
 
 
+def _system_animations_enabled() -> bool:
+    settings = Gtk.Settings.get_default()
+    return bool(settings.get_property("gtk-enable-animations")) if settings is not None else True
+
+
 class GaugeRing(Gtk.Widget):
     def __init__(self, segmented: bool) -> None:
         super().__init__()
@@ -31,6 +36,8 @@ class GaugeRing(Gtk.Widget):
         self.last_frame_time = None
         self.angle = 0.0
         self.tick_id = 0
+        self._cached_texture: Gdk.MemoryTexture | None = None
+        self._cache_key: tuple | None = None
         self.connect("map", lambda *_: self.set_speed(self.rpm))
         self.connect("unmap", lambda *_: self.stop_animation())
         self.set_halign(Gtk.Align.CENTER)
@@ -39,7 +46,12 @@ class GaugeRing(Gtk.Widget):
     def set_speed(self, rpm: float | None) -> None:
         self.rpm = rpm if self.segmented and valid(rpm) else 0.0
         self.running = self.rpm > 0
-        animate = self.running and self.animations_enabled and self.get_mapped() and Gtk.Settings.get_default().get_property("gtk-enable-animations")
+        animate = (
+            self.running
+            and self.animations_enabled
+            and self.get_mapped()
+            and _system_animations_enabled()
+        )
         if animate and not self.tick_id:
             self.tick_id = self.add_tick_callback(self._animate)
         elif not animate:
@@ -55,7 +67,7 @@ class GaugeRing(Gtk.Widget):
         self.queue_draw()
 
     def _animate(self, _widget, frame_clock):
-        if not self.animations_enabled or not Gtk.Settings.get_default().get_property("gtk-enable-animations"):
+        if not self.animations_enabled or not _system_animations_enabled():
             self.tick_id = 0
             self.angle = 0.0
             self.last_frame_time = None
@@ -73,16 +85,19 @@ class GaugeRing(Gtk.Widget):
     def do_measure(self, _orientation, _for_size):
         return 128, 128, -1, -1
 
-    def render(self, size: int) -> cairo.ImageSurface:
+    def render(self, size: int, angle: float | None = None) -> cairo.ImageSurface:
+        if angle is None:
+            angle = self.angle
         scale = self.get_scale_factor()
         surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size * scale, size * scale)
         context = cairo.Context(surface)
         context.scale(scale, scale)
-        _, fg = self.get_style_context().lookup_color("window_fg_color")
+        _, fg_color = self.get_style_context().lookup_color("window_fg_color")
+        fg = (fg_color.red, fg_color.green, fg_color.blue) if fg_color is not None else (1.0, 1.0, 1.0)
         center, radius = size / 2, size / 2 - 9
         start, sweep = math.radians(120), math.tau if self.segmented else math.radians(300)
         context.set_line_width(1)
-        context.set_source_rgba(fg.red, fg.green, fg.blue, .18)
+        context.set_source_rgba(*fg, .18)
         context.arc(center, center, radius - 10, 0, math.tau)
         context.stroke()
         context.set_line_width(7 if self.segmented else 4)
@@ -90,7 +105,7 @@ class GaugeRing(Gtk.Widget):
         if self.segmented:
             context.save()
             context.translate(center, center)
-            context.rotate(self.angle)
+            context.rotate(angle)
             context.translate(-center, -center)
             # Shading keeps rotation visible even when all dashes are filled.
             for index in range(40):
@@ -102,7 +117,7 @@ class GaugeRing(Gtk.Widget):
                 context.stroke()
             context.restore()
         else:
-            context.set_source_rgba(fg.red, fg.green, fg.blue, .20)
+            context.set_source_rgba(*fg, .20)
             context.arc(center, center, radius, start, start + sweep)
             context.stroke()
             if fraction > 0:
@@ -115,15 +130,34 @@ class GaugeRing(Gtk.Widget):
         size = min(self.get_width(), self.get_height())
         if size <= 0:
             return
-        surface = self.render(size)
-        surface.flush()
-        texture = Gdk.MemoryTexture.new(
-            surface.get_width(), surface.get_height(), Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED,
-            GLib.Bytes.new(bytes(surface.get_data())), surface.get_stride(),
-        )
-        bounds = Graphene.Rect()
-        bounds.init((self.get_width() - size) / 2, 0, size, size)
-        snapshot.append_texture(texture, bounds)
+        scale = self.get_scale_factor()
+        _, fg_color = self.get_style_context().lookup_color("window_fg_color")
+        fg = (fg_color.red, fg_color.green, fg_color.blue) if fg_color is not None else (1.0, 1.0, 1.0)
+        fraction = min(1, max(0, self.fraction)) if self.fraction is not None else 0
+        cache_key = (size, scale, self.color, fg, fraction, self.segmented)
+        if self._cached_texture is None or self._cache_key != cache_key:
+            surface = self.render(size, angle=0.0)
+            surface.flush()
+            self._cached_texture = Gdk.MemoryTexture.new(
+                surface.get_width(), surface.get_height(), Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED,
+                GLib.Bytes.new(bytes(surface.get_data())), surface.get_stride(),
+            )
+            self._cache_key = cache_key
+
+        if self.segmented and self.angle != 0.0:
+            center = Graphene.Point()
+            center.init(self.get_width() / 2, self.get_height() / 2)
+            snapshot.save()
+            snapshot.translate(center)
+            snapshot.rotate(math.degrees(self.angle))
+            bounds = Graphene.Rect()
+            bounds.init(-size / 2, -size / 2, size, size)
+            snapshot.append_texture(self._cached_texture, bounds)
+            snapshot.restore()
+        else:
+            bounds = Graphene.Rect()
+            bounds.init((self.get_width() - size) / 2, (self.get_height() - size) / 2, size, size)
+            snapshot.append_texture(self._cached_texture, bounds)
 
 
 class DialGauge(Gtk.Box):

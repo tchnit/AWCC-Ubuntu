@@ -1,5 +1,7 @@
 import stat
 import struct
+import io
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -16,6 +18,18 @@ class KeyboardLedHelperTests(unittest.TestCase):
         self.assertEqual(len(set(codes)), 96)
         self.assertEqual(tuple(index for index, _rgb in helper.CYAN_FRAME),
                          helper.CANDIDATE_IDS)
+        high_codes = [tuple(helper.HIGH_PHOTO_FRAMES[frame][index][1]
+                            for frame in range(3))
+                      for index in range(len(helper.HIGH_CANDIDATE_IDS))]
+        self.assertEqual(len(high_codes), 40)
+        self.assertEqual(len(set(high_codes)), 40)
+        self.assertEqual(tuple(index for index, _rgb in helper.FULL_CYAN_FRAME),
+                         helper.RECOVERY_IDS)
+        self.assertEqual(tuple(index for index, _rgb in helper.UNIQUE_FRAME),
+                         helper.RECOVERY_IDS)
+        self.assertEqual(len(helper.UNIQUE_COLORS), 136)
+        self.assertEqual(len(set(helper.UNIQUE_COLORS)), 136)
+        self.assertNotIn(helper.CYAN, helper.UNIQUE_COLORS)
 
     def test_reports_are_fixed_api5_feature_frames_without_save(self):
         values = helper.frame_reports(helper.PHOTO_FRAMES[0])
@@ -33,6 +47,25 @@ class KeyboardLedHelperTests(unittest.TestCase):
             encoded_ids.extend(value[pos] for pos in range(4, 64, 4) if value[pos])
         self.assertEqual(encoded_ids, list(range(1, 97)))
 
+        high_values = helper.frame_reports(helper.HIGH_PHOTO_FRAMES[0])
+        self.assertEqual(len(high_values), 9)
+        recovery_values = helper.frame_reports(helper.FULL_CYAN_FRAME)
+        self.assertEqual(len(recovery_values), 16)
+        self.assertEqual(sum(len(value) for value in high_values), 9 * 64)
+        self.assertEqual(sum(len(value) for value in recovery_values), 16 * 64)
+        high_ids = [value[pos] for value in high_values[4:-2]
+                    for pos in range(4, 64, 4) if value[pos]]
+        recovery_ids = [value[pos] for value in recovery_values[4:-2]
+                        for pos in range(4, 64, 4) if value[pos]]
+        self.assertEqual(high_ids, list(range(97, 137)))
+        self.assertEqual(recovery_ids, list(range(1, 137)))
+
+        unique_values = helper.frame_reports(helper.UNIQUE_FRAME)
+        self.assertEqual(len(unique_values), 16)
+        unique_ids = [value[pos] for value in unique_values[4:-2]
+                      for pos in range(4, 64, 4) if value[pos]]
+        self.assertEqual(unique_ids, list(range(1, 137)))
+
     def test_arbitrary_indices_or_colors_are_rejected(self):
         with self.assertRaises(ValueError):
             helper.color_reports(((0, helper.CYAN),))
@@ -40,6 +73,25 @@ class KeyboardLedHelperTests(unittest.TestCase):
         changed[0] = (0, (1, 2, 3))
         with self.assertRaises(ValueError):
             helper.color_reports(tuple(changed))
+
+    def test_apply_frame_accepts_only_complete_verified_map(self):
+        colors = tuple((index, (1, 2, 3)) for index in helper.VERIFIED_IDS)
+        reports = helper.frame_reports(colors, allow_applied=True)
+        self.assertEqual(len(reports), 12)
+        with self.assertRaises(ValueError):
+            helper.frame_reports(colors[:-1], allow_applied=True)
+        payload = json.dumps({"colors": [[index, 1, 2, 3]
+                                          for index in helper.VERIFIED_IDS]})
+        self.assertEqual(helper._read_applied_colors(io.StringIO(payload)), colors)
+        with self.assertRaises(ValueError):
+            helper._read_applied_colors(io.StringIO('{"colors":[],"colors":[]}'))
+
+        port = Mock()
+        port.set_frame.return_value = [{}] * 12
+        result = helper.apply_frame(port, colors, monotonic=Mock(return_value=1))
+        port.set_frame.assert_called_once_with(colors, 4, True)
+        self.assertEqual(result["ack_count"], 12)
+        self.assertFalse(result["color_verified"])
 
     def test_trial_holds_three_frames_then_always_finishes_cyan(self):
         port, sleep = Mock(), Mock()
@@ -50,7 +102,29 @@ class KeyboardLedHelperTests(unittest.TestCase):
                          [*helper.PHOTO_FRAMES, helper.CYAN_FRAME])
         self.assertEqual(sleep.call_args_list, [call(15), call(15), call(15)])
         self.assertTrue(result["final_cyan_sent"])
+
+        port.reset_mock()
+        sleep.reset_mock()
+        port.set_frame.return_value = [{}] * 16
+        result = helper.unique_color_trial(port, sleep=sleep,
+                                           monotonic=Mock(side_effect=[1, 2]))
+        self.assertEqual([item.args[0] for item in port.set_frame.call_args_list],
+                         [helper.UNIQUE_FRAME, helper.FULL_CYAN_FRAME])
+        self.assertEqual(sleep.call_args_list, [call(15)])
+        self.assertEqual(sum(len(helper.frame_reports(item.args[0]))
+                             for item in port.set_frame.call_args_list), 32)
+        self.assertTrue(result["final_cyan_sent"])
         self.assertFalse(result["color_verified"])
+
+        port.reset_mock()
+        port.set_frame.return_value = [{}] * 16
+        result = helper.high_photo_trial(port, sleep=sleep,
+                                         monotonic=Mock(side_effect=[1, 2, 3, 4]))
+        self.assertEqual([item.args[0] for item in port.set_frame.call_args_list],
+                         [*helper.HIGH_PHOTO_FRAMES, helper.FULL_CYAN_FRAME])
+        self.assertEqual(sum(len(helper.frame_reports(item.args[0]))
+                             for item in port.set_frame.call_args_list), 43)
+        self.assertTrue(result["final_cyan_sent"])
 
     def test_failed_frame_stops_mapping_but_still_attempts_cyan(self):
         port = Mock()
@@ -61,6 +135,24 @@ class KeyboardLedHelperTests(unittest.TestCase):
                          [helper.PHOTO_FRAMES[0], helper.PHOTO_FRAMES[1], helper.CYAN_FRAME])
         self.assertTrue(result["final_cyan_sent"])
         self.assertIn("frame failed", result["error"])
+
+    def test_explicit_no_recovery_command_sends_only_one_frame(self):
+        port = Mock()
+        port.set_frame.return_value = [{}] * 16
+        result = helper.unique_color_no_recovery_trial(
+            port, monotonic=Mock(return_value=1))
+        port.set_frame.assert_called_once_with(helper.UNIQUE_FRAME, 4)
+        self.assertFalse(result["recovery_requested"])
+        self.assertFalse(result["final_cyan_sent"])
+        self.assertEqual(result["error"], "")
+
+        port.reset_mock()
+        port.set_frame.side_effect = OSError("partial frame")
+        result = helper.unique_color_no_recovery_trial(
+            port, monotonic=Mock(return_value=1))
+        port.set_frame.assert_called_once_with(helper.UNIQUE_FRAME, 4)
+        self.assertIn("partial frame", result["error"])
+        self.assertFalse(result["final_cyan_sent"])
 
     def test_feature_write_is_deadline_bounded_and_never_retried(self):
         port = object.__new__(helper.KeyboardPort)
@@ -98,7 +190,10 @@ class KeyboardLedHelperTests(unittest.TestCase):
     def test_invalid_command_nonroot_and_check_never_write(self):
         with patch.object(helper.os, "geteuid", return_value=0), \
                 patch.object(helper, "KeyboardPort") as port:
-            for args in ([], ["raw"], [helper.COMMAND, "extra"]):
+            for args in ([], ["raw"], [helper.COMMAND, "extra"],
+                         [helper.HIGH_COMMAND, "extra"],
+                         [helper.UNIQUE_COMMAND, "extra"],
+                         [helper.UNIQUE_NO_RECOVERY_COMMAND, "extra"]):
                 self.assertEqual(helper.main(args), 64)
             port.assert_not_called()
         with patch.object(helper.os, "geteuid", return_value=1000), \
@@ -114,6 +209,47 @@ class KeyboardLedHelperTests(unittest.TestCase):
             self.assertEqual(helper.main(["check"]), 0)
             port.return_value.set_frame.assert_not_called()
 
+        with patch.object(helper.os, "geteuid", return_value=0), \
+                patch.object(helper, "protected_fd", return_value=123), \
+                patch.object(helper.fcntl, "flock"), \
+                patch.object(helper.os, "close"), \
+                patch.object(helper.sys, "stdin", io.StringIO('{"colors":[]}')), \
+                patch.object(helper, "KeyboardPort") as port, \
+                patch("builtins.print"):
+            self.assertEqual(helper.main([helper.APPLY_COMMAND]), 1)
+            port.assert_not_called()
+
+        with patch.object(helper.os, "geteuid", return_value=0), \
+                patch.object(helper, "protected_fd", return_value=123), \
+                patch.object(helper.fcntl, "flock"), \
+                patch.object(helper.os, "close"), \
+                patch.object(helper, "KeyboardPort"), \
+                patch.object(helper, "high_photo_trial", return_value={"error": ""}) as trial, \
+                patch("builtins.print"):
+            self.assertEqual(helper.main([helper.HIGH_COMMAND]), 0)
+            trial.assert_called_once()
+
+        with patch.object(helper.os, "geteuid", return_value=0), \
+                patch.object(helper, "protected_fd", return_value=123), \
+                patch.object(helper.fcntl, "flock"), \
+                patch.object(helper.os, "close"), \
+                patch.object(helper, "KeyboardPort"), \
+                patch.object(helper, "unique_color_trial", return_value={"error": ""}) as trial, \
+                patch("builtins.print"):
+            self.assertEqual(helper.main([helper.UNIQUE_COMMAND]), 0)
+            trial.assert_called_once()
+
+        with patch.object(helper.os, "geteuid", return_value=0), \
+                patch.object(helper, "protected_fd", return_value=123), \
+                patch.object(helper.fcntl, "flock"), \
+                patch.object(helper.os, "close"), \
+                patch.object(helper, "KeyboardPort"), \
+                patch.object(helper, "unique_color_no_recovery_trial",
+                             return_value={"error": ""}) as trial, \
+                patch("builtins.print"):
+            self.assertEqual(helper.main([helper.UNIQUE_NO_RECOVERY_COMMAND]), 0)
+            trial.assert_called_once()
+
     def test_installer_only_copies_fixed_helper_and_never_runs_it(self):
         installer = (Path(__file__).resolve().parents[1]
                      / "tools/install-keyboard-led-helper.sh").read_text()
@@ -121,6 +257,9 @@ class KeyboardLedHelperTests(unittest.TestCase):
         self.assertNotIn("udevadm", installer)
         self.assertNotIn("pkexec", installer)
         self.assertNotIn(helper.COMMAND, installer)
+        self.assertNotIn(helper.HIGH_COMMAND, installer)
+        self.assertNotIn(helper.UNIQUE_COMMAND, installer)
+        self.assertNotIn(helper.UNIQUE_NO_RECOVERY_COMMAND, installer)
 
 
 if __name__ == "__main__":

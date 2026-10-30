@@ -38,3 +38,24 @@ class LedPacketDraftTests(unittest.TestCase):
                     (256, 0, 0), (True, 0, 0), (1.5, 0, 0), ("1", 0, 0)):
             with self.subTest(rgb=rgb), self.assertRaises(ValueError):
                 DRAFT.static_color_packet(1, rgb)
+
+    def test_fixed_volatile_logo_morph_matches_reviewed_api_v4_bytes(self):
+        with patch("builtins.open", side_effect=AssertionError("offline only")), patch(
+            "os.open", side_effect=AssertionError("no device open")
+        ), patch("subprocess.Popen", side_effect=AssertionError("no processes")):
+            reports = DRAFT.volatile_logo_morph_packets()
+
+        self.assertEqual(len(reports), 5)
+        self.assertTrue(all(len(report) == 34 for report in reports))
+        self.assertEqual(reports[0][:7], bytes.fromhex("00 03 21 00 04 ff ff"))
+        self.assertEqual(reports[1][:7], bytes.fromhex("00 03 21 00 01 ff ff"))
+        self.assertEqual(reports[2][:7], bytes.fromhex("00 03 23 01 00 01 01"))
+        self.assertEqual(
+            reports[3][:19],
+            bytes.fromhex("00 03 24 02 07 cf 00 64 ff 00 00 02 07 cf 00 64 00 00 ff"),
+        )
+        self.assertEqual(reports[4][:7], bytes.fromhex("00 03 21 00 03 ff ff"))
+
+        control_types = tuple(report[4] for report in reports if report[2] == 0x21)
+        self.assertEqual(control_types, (4, 1, 3))
+        self.assertTrue({2, 5, 6, 7}.isdisjoint(control_types))

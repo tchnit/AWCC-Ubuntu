@@ -6,6 +6,7 @@ This is one packet, NOT a complete/validated device transaction or recovery.
 
 # Candidate chassis map only. Power button and absent touchpad are excluded.
 CANDIDATE_ZONES = (1, *range(10, 20))
+LOGO_MORPH_COLORS = ((255, 0, 0), (0, 0, 255))
 
 
 def static_color_packet(zone, rgb):
@@ -17,3 +18,20 @@ def static_color_packet(zone, rgb):
     packet = bytearray(34)
     packet[:9] = bytes((0, 3, 0x27, *rgb, 0, 1, zone))
     return bytes(packet)
+
+
+def volatile_logo_morph_packets():
+    """Fixed API-v4 red/blue morph in volatile slot FFFF; offline bytes only."""
+    def padded(values):
+        return bytes(values) + bytes(34 - len(values))
+
+    actions = []
+    for rgb in LOGO_MORPH_COLORS:
+        actions.extend((2, 7, 0xCF, 0, 0x64, *rgb))
+    return (
+        padded((0, 3, 0x21, 0, 4, 0xFF, 0xFF)),
+        padded((0, 3, 0x21, 0, 1, 0xFF, 0xFF)),
+        padded((0, 3, 0x23, 1, 0, 1, 1)),
+        padded((0, 3, 0x24, *actions)),
+        padded((0, 3, 0x21, 0, 3, 0xFF, 0xFF)),
+    )

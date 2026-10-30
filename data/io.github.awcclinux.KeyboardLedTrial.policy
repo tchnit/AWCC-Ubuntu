@@ -3,8 +3,8 @@
 <policyconfig>
   <vendor>Alienware Control Center for Linux</vendor>
   <action id="io.github.awcclinux.ControlCenter.keyboard-led-photo-trial">
-    <description>Run the fixed Alienware BABC keyboard photo-mapping trial</description>
-    <message>Authenticate three fixed 15-second keyboard color frames and cyan final</message>
+    <description>Control the verified Alienware BABC keyboard LED zones</description>
+    <message>Authenticate a one-frame write to the verified keyboard LED map</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

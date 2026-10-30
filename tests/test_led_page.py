@@ -4,9 +4,10 @@ from pathlib import Path
 import tempfile
 from unittest.mock import patch
 
-from awcc_linux.led_page import (Adw, Gdk, Gtk, LedPage, KEYBOARD_GLYPHS,
+from awcc_linux.led_page import (Adw, BABC_KEY_IDS, DYNAMIC_EFFECTS, EFFECT_DIRECTIONS,
+                                 Gdk, Gtk, LedPage, KEYBOARD_GLYPHS,
                                  KEYBOARD_FUNCTIONS, KEYBOARD_ICONS, KEYBOARD_ROWS,
-                                 STADIUM_LAYOUT)
+                                 KEYBOARD_SUBLEGENDS, STADIUM_LAYOUT)
 from awcc_linux.led_draft import LedDraftStore
 
 Gtk.init_check()
@@ -66,7 +67,8 @@ class LedPageTests(unittest.TestCase):
         self.assertEqual(sum(len(row) for row in KEYBOARD_ROWS), 85)
         self.assertTrue(all(sum(width for _, width in row) == 64 for row in KEYBOARD_ROWS))
         self.assertEqual(len(self.page._region_keys()), 85)
-        self.assertEqual([row[-1][0] for row in KEYBOARD_ROWS], ["Del", "Vol+", "Vol−", "Mute", "Mic", "→"])
+        self.assertEqual([row[-1][0] for row in KEYBOARD_ROWS],
+                         ["Del", "Mic", "Vol+", "Vol−", "Mute", "→"])
         for row_index, row in enumerate(KEYBOARD_ROWS):
             column = 0
             for index, (label, width) in enumerate(row):
@@ -76,8 +78,15 @@ class LedPageTests(unittest.TestCase):
                 elif label in KEYBOARD_FUNCTIONS:
                     self.assertIsInstance(button.get_child(), Gtk.Box)
                     self.assertIn(KEYBOARD_FUNCTIONS[label][2], button.get_tooltip_text())
+                elif label in KEYBOARD_SUBLEGENDS:
+                    self.assertIsInstance(button.get_child(), Gtk.Box)
+                    self.assertIn(KEYBOARD_SUBLEGENDS[label], button.get_tooltip_text())
                 else:
                     self.assertEqual(button.get_label(), KEYBOARD_GLYPHS.get(label, label))
+                led_id = BABC_KEY_IDS[row_index][index]
+                mapping = (f"BABC ID {led_id}" if led_id is not None else
+                           "Không có LED độc lập" if label == "Space" else "BABC ID chưa xác minh")
+                self.assertIn(mapping, button.get_tooltip_text())
                 self.assertEqual(self.page.keyboard_grid.query_child(button), (column, row_index, width, 1))
                 column += width
         self.assertGreater(dict(KEYBOARD_ROWS[-1])["Space"], 4 * 4)
@@ -90,7 +99,60 @@ class LedPageTests(unittest.TestCase):
         self.assertFalse(self.page.keyboard_grid.get_hexpand())
         self.assertEqual({key: badge for key, (_icon, badge, _title) in KEYBOARD_FUNCTIONS.items()
                           if badge}, {"F2": "A", "F3": "B", "F4": "C", "F5": "D", "F6": "E",
-                                      "F10": "−", "F11": "+"})
+                                      "F10": "−", "F11": "+", "F12": "T-PAD"})
+
+    def test_photo_verified_babc_ids_mark_space_without_led(self):
+        self.assertEqual(tuple(len(row) for row in BABC_KEY_IDS),
+                         tuple(len(row) for row in KEYBOARD_ROWS))
+        verified = [led_id for row in BABC_KEY_IDS for led_id in row if led_id is not None]
+        self.assertEqual(len(verified), len(set(verified)))
+        self.assertEqual(len(verified), 84)
+        self.assertTrue(all(0 <= led_id <= 135 for led_id in verified))
+        self.assertEqual(BABC_KEY_IDS[0], tuple(range(16)))
+        self.assertEqual(BABC_KEY_IDS[1], (*range(20, 33), 34, 19))
+        self.assertEqual(BABC_KEY_IDS[2], (40, *range(42, 54), 55, 16))
+        self.assertEqual(BABC_KEY_IDS[3], (60, *range(62, 73), 74, 18))
+        self.assertEqual(BABC_KEY_IDS[4], (80, *range(83, 93), 94, 114, 17))
+        self.assertEqual(BABC_KEY_IDS[5],
+                         (100, 101, 103, 104, None, 111, 109, 112, 133, 134, 135))
+        self.assertNotIn(102, verified)
+        self.assertEqual(sum(led_id is None for row in BABC_KEY_IDS for led_id in row), 1)
+
+    def test_hardware_button_sends_one_current_frame_and_excludes_unmapped_zones(self):
+        class FakeClient:
+            busy = False
+            closed = False
+
+            def unavailable_reason(self, _target):
+                return None
+
+            def request(self, target, colors, callback):
+                self.requested = (target, colors)
+                return True
+
+            def close(self):
+                self.closed = True
+
+        client = FakeClient()
+        page = LedPage(self.store, client)
+        page.colors["key-0-0"] = ("#804020", 50)
+        page.hardware_button.emit("clicked")
+        target, colors = client.requested
+        self.assertEqual(target, "keyboard")
+        self.assertEqual(len(colors), 84)
+        self.assertEqual(colors[0], [0, 64, 32, 16])
+        self.assertNotIn(None, [item[0] for item in colors])
+
+        page.region_buttons["power"].set_active(True)
+        self.assertFalse(page.hardware_button.get_sensitive())
+        self.assertIn("chưa có mapping", page.hardware_status.get_text())
+
+        page.region_buttons["lid"].set_active(True)
+        page.hardware_button.emit("clicked")
+        self.assertEqual(client.requested[0], "chassis")
+        self.assertEqual(client.requested[1][0][0], 1)
+        page.close()
+        self.assertTrue(client.closed)
 
     def test_regions_and_verified_stadium_order_no_touchpad(self):
         self.assertEqual(set(self.page.region_buttons), {"keyboard", "power", "lid", "stadium"})
@@ -103,13 +165,21 @@ class LedPageTests(unittest.TestCase):
         self.assertEqual(self.page.logo_preview.get_paintable().get_width(), 36)
         self.assertEqual(self.page.logo_preview.get_paintable().get_height(), 36)
         self.assertFalse(self.page.logo_preview.get_can_target())
+        self.assertEqual(self.page.power_preview.get_size_request(), (22, 22))
+        self.assertEqual(self.page.power_preview.get_paintable().get_width(), 22)
+        self.assertEqual(self.page.power_preview.get_paintable().get_height(), 22)
+        self.assertFalse(self.page.power_preview.get_can_target())
         self.page.region_buttons["stadium"].set_active(True)
         self.assertEqual(self.page.selected, {f"stadium-{zone}" for zone in range(10, 20)})
         self.assertEqual([item[0] for item in STADIUM_LAYOUT], list(range(10, 20)))
-        for zone, column, row in STADIUM_LAYOUT:
+        for item in STADIUM_LAYOUT:
+            zone, column, row = item[0], item[1], item[2]
+            width = item[3] if len(item) > 3 else 1
+            height = item[4] if len(item) > 4 else 1
             button = self.page.zone_buttons[f"stadium-{zone}"]
-            self.assertEqual(button.get_label(), str(zone))
-            self.assertEqual(self.page.stadium_grid.query_child(button), (column, row, 1, 1))
+            self.assertEqual(button.get_label(), "")
+            self.assertEqual(button.get_tooltip_text(), f"Stadium ID {zone}")
+            self.assertEqual(self.page.stadium_grid.query_child(button), (column, row, width, height))
             self.assertTrue(button.has_css_class("led-stadium-segment"))
         self.assertTrue(all(button.get_focusable() for button in self.page.zone_buttons.values()))
 
@@ -135,3 +205,89 @@ class LedPageTests(unittest.TestCase):
         self.assertEqual(sum(color == "#00E5D0" for color, _ in self.page.colors.values()), 1)
         self.page._reset()
         self.assertTrue(all(value == ("#8D8BFF", 80) for value in self.page.colors.values()))
+
+    def test_dynamic_effects_menu_initial_state_and_models(self):
+        self.assertEqual(self.page.effect_combo.get_selected(), 0)
+        self.assertEqual(self.page.effect_model.get_n_items(), len(DYNAMIC_EFFECTS))
+        for i, name in enumerate(DYNAMIC_EFFECTS):
+            self.assertEqual(self.page.effect_model.get_string(i), name)
+
+        self.assertEqual(self.page.speed_scale.get_value(), 1.0)
+        self.assertEqual(self.page.direction_combo.get_selected(), 0)
+        self.assertEqual(self.page.direction_model.get_n_items(), len(EFFECT_DIRECTIONS))
+        for i, name in enumerate(EFFECT_DIRECTIONS):
+            self.assertEqual(self.page.direction_model.get_string(i), name)
+
+        self.assertFalse(self.page.anim_switch.get_active())
+        self.assertIsNone(self.page._anim_timer_id)
+        self.assertIn("30 FPS", self.page.anim_status.get_text())
+
+    def test_dynamic_effects_selection_starts_and_stops_animation(self):
+        self.page.effect_combo.set_selected(1)
+        self.assertTrue(self.page.anim_switch.get_active())
+        self.assertIsNotNone(self.page._anim_timer_id)
+        self.assertIn("Rainbow Wave", self.page.anim_status.get_text())
+
+        self.page.speed_scale.set_value(2.5)
+        self.assertEqual(self.page._anim_speed, 2.5)
+
+        self.page.direction_combo.set_selected(2)
+        self.assertEqual(self.page._anim_direction_idx, 2)
+
+        # Turning off the switch stops animation and returns effect to Static (0)
+        self.page.anim_switch.set_active(False)
+        self.assertIsNone(self.page._anim_timer_id)
+        self.assertEqual(self.page.effect_combo.get_selected(), 0)
+
+        # Turning on the switch when at Static starts effect 1
+        self.page.anim_switch.set_active(True)
+        self.assertEqual(self.page.effect_combo.get_selected(), 1)
+        self.assertIsNotNone(self.page._anim_timer_id)
+
+        # Selecting Static explicitly stops animation
+        self.page.effect_combo.set_selected(0)
+        self.assertFalse(self.page.anim_switch.get_active())
+        self.assertIsNone(self.page._anim_timer_id)
+
+    def test_compute_anim_frame_all_effects_and_space_key_unlit(self):
+        import re
+        total_zones = len(self.page.zone_buttons)
+        self.assertEqual(total_zones, 97)
+
+        for eff_idx in range(len(DYNAMIC_EFFECTS)):
+            frame = self.page._compute_anim_frame(
+                eff_idx, t=1.23, speed=1.5, direction_idx=1,
+                base_colors=self.page.colors, base_hex="#57E389"
+            )
+            self.assertEqual(len(frame), total_zones)
+            self.assertEqual(frame["key-5-4"], ("#000000", 0), "Space key must always be unlit")
+            for zone_key, (hex_code, bri) in frame.items():
+                self.assertRegex(hex_code, r"^#[0-9A-Fa-f]{6}$")
+                self.assertTrue(0 <= bri <= 100)
+
+    def test_reset_restores_static_effect_and_stops_animation(self):
+        self.page.effect_combo.set_selected(2)
+        self.assertTrue(self.page.anim_switch.get_active())
+        self.assertIsNotNone(self.page._anim_timer_id)
+
+        self.page._reset()
+        self.assertIsNone(self.page._anim_timer_id)
+        self.assertEqual(self.page.effect_combo.get_selected(), 0)
+        self.assertFalse(self.page.anim_switch.get_active())
+        self.assertEqual(self.page.hex_entry.get_text(), "#8D8BFF")
+        self.assertEqual(self.page.brightness.get_value(), 80)
+
+    def test_close_stops_running_animation(self):
+        self.page.effect_combo.set_selected(1)
+        self.assertIsNotNone(self.page._anim_timer_id)
+        self.page.close()
+        self.assertIsNone(self.page._anim_timer_id)
+
+    def test_dynamic_effect_resumes_after_visibility_pause(self):
+        self.page.effect_combo.set_selected(1)
+        self.page._stop_animation()
+        self.assertTrue(self.page.anim_switch.get_active())
+        self.assertIsNone(self.page._anim_timer_id)
+
+        self.page._resume_animation()
+        self.assertIsNotNone(self.page._anim_timer_id)

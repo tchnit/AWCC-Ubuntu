@@ -1,5 +1,119 @@
 # Project status — verified 2026-10-28
 
+AI handoff for the current LED evidence and safety boundary:
+`docs/AI_HANDOFF_LED_2026-10-30.md`.
+
+## Native API-v4 logo Morph visually verified — 2026-10-30
+
+After exact operator approval,the fixed volatile logo ID1 red↔blue Morph ran
+once. Installation backup:`/var/backups/awcc-led-helper.ZHhlQ3`;installed/source
+module hash matched. The command returned5/5 host acknowledgements,exit0,empty
+error,`effect_verified=false`,`recovery_requested=false`,and
+`persistence_requested=false`. No retry,recovery,save/default/startup/EEPROM or
+second report was sent. Passive post-check found no relevant kernel warning and
+unchanged controller identity. The operator then confirmed that logo ID1 is
+changing color,visually verifying volatile API-v4 Morph playback for the tested
+red↔blue phase7/tempo64 program. Full no-write validation before installation
+was592/592 in48.356s. Details:`docs/LED_NATIVE_EFFECT_REVIEW_2026-10-30.md`.
+
+## Guarded one-frame LED apply installed — 2026-10-30
+
+After the operator asked to begin allowing real LED writes,source now has one
+explicit `Gửi 1 frame` action for the selected verified region. Keyboard writes
+must contain exactly the84 photo-mapped BABC IDs;chassis writes are either logo
+ID1 or the complete Stadium ID10–19 set. Space and the unverified power-button
+preview cannot be sent. Dynamic effects remain30FPS CSS previews;pressing the
+button captures only one current frame and never starts a hardware stream.
+
+The unprivileged client requires exact root-protected wrapper/module matches.
+Both helpers validate bounded JSON,exact zone order and RGB ranges before HID
+open,then retain the existing machine/BIOS/kernel/USB/descriptor,exclusive-lock,
+competing-handle and deadline checks. There is no retry,startup/autosave write,
+firmware persistence,read-back claim or automatic recovery. Focused LED/helper
+tests passed54/54;integrated UI tests106/106;the required full no-write suite
+passed588/588 in39.540s. Agy read-only review exited0/status SUCCESS but returned
+no usable response after timeout,so no Agy conclusion was accepted. With
+explicit approval,the desktop and both root helper/policy sets were installed
+after recoverable backups. All reviewed root and desktop payloads match source;
+ownership/modes and a bounded no-write startup smoke passed. The application
+was relaunched. Installation did not invoke a helper,open HID,or send an LED
+report. The first `Gửi 1 frame` click remains a distinct physical write with no
+color read-back or automatic restoration.
+
+## Dynamic LED preview independently reviewed — 2026-10-30
+
+The LED page now provides five GTK-only animated previews with speed,
+direction,and play/pause controls. Static draft data remains separate;the call
+path ends in CSS/SVG preview generation and has no helper,subprocess,or hardware
+transport. Space is forced dark in every effect. Independent review found that
+`unmap` stopped the timer but the worker version did not resume it on `map`;
+source now resumes only when the effect switch remains active,with a focused
+regression. LED/UI tests passed120/120 and the required full no-write suite
+passed584/584 in38.751s. With subsequent explicit operator approval,the
+user-scope desktop was reinstalled;installed `led_page.py` and `ui.py` hashes
+match source,and a bounded six-second no-write startup smoke produced no error.
+The installer left privileged helpers unchanged and no hardware command ran.
+
+## 136-color BABC frame visually verified on all 84 illuminated zones — 2026-10-30
+
+The operator photograph (`research/results/keyboard-led-unique-136-2026-10-30.png`,
+SHA-256 `5b10e795751fa6ab6c7b311ddd97144dcdeea32747f21ef1bbbd75be9c4e178d`)
+visually validates the static 136-color HSV frame across all 84 illuminated
+physical zones. Every lit key displays its expected hue corresponding to its
+photo-mapped BABC ID: Esc0 (Red), F1–F5 (Red-Orange), F6–End (Orange/Yellow),
+Del15 and Media column (warm Yellow), Number row (Yellow-Green/Lime), Q-row
+(Green/Teal), A-row (Aqua/Cyan/Sky Blue), Z-row (Royal/Deep Blue), bottom
+modifiers and Up114 (Violet/Magenta/Pink), and Left133, Down134, Right135
+(Crimson/Red completing the 360° HSV wheel). Space has no physical LED and
+remains dark. Details: `docs/KEYBOARD_LED_PHOTO_MAPPING_2026-10-29.md` and
+`research/results/keyboard-led-unique-136-2026-10-30-summary.json`. No further
+report or hardware write was sent.
+
+## One-frame BABC colors left active by explicit approval — 2026-10-30
+
+After being told the partial-state risk and manual recovery limitation, the
+operator explicitly approved one fixed136-color frame with no automatic cyan.
+The exact command accepts no arguments and sends `UNIQUE_FRAME` once:16 API-v5
+feature reports, no sleep, retry, second frame, save, startup, firmware, or
+flash path. Focused tests passed10/10, including success and frame-failure
+assertions that no recovery call occurs; full no-write suite passed578/578 in
+36.169s. Backup:`/var/backups/awcc-keyboard-led-helper.CjviPn`;installed/source
+hashes matched and fresh no-write preflight passed. The single run exited0 with
+16/16 host ACKs,all `ioctl_return=64`,empty error,`recovery_requested=false`,
+and `final_cyan_sent=false`. Passive inventory stayed unchanged and the
+three-minute kernel query found no matching warning. No later report was sent;
+the colors are intentionally left active for the operator photograph. Host ACKs
+do not verify the visible result.
+
+## One-frame 136-color BABC trial completed — 2026-10-29
+
+After exact operator approval, one fixed command assigned136 distinct RGB
+values to keyboard IDs0–135 for15 seconds and then attempted cyan on the same
+range. The frame uses a deterministic136-step HSV wheel and accepts no
+arbitrary ID/color, retry, save, startup, firmware, or flash operation. Focused
+tests passed9/9 and the full no-write suite passed577/577 in36.442s before
+installation. Backup:`/var/backups/awcc-keyboard-led-helper.zoT0Lc`; installed
+helper/wrapper/policy hashes matched source and fresh no-write preflight passed.
+The single approved run exited0 with color16/16 and cyan16/16 host
+acknowledgements, all `ioctl_return=64`, empty error and
+`final_cyan_sent=true`. Passive inventory stayed unchanged and the three-minute
+kernel query found no matching warning. These are host-side results only; the
+operator photograph is required for visible-color assessment.
+
+## BABC keyboard map complete for 84 illuminated zones — 2026-10-29
+
+Two separately approved fixed photo-mapping ranges,0–95 and96–135,were decoded
+from operator photographs. The high-ID tuple verifies LeftCtrl100,Fn101,
+LeftWindows103,LeftAlt104,Menu/WinLock109,RightAlt111,RightCtrl112,Up114,
+Left133,Down134,and Right135. LeftWindows103 is a measured BABC difference from
+the CABC reference ID102. Space stayed dark in all three high-ID frames; the
+operator confirmed that it has no independent LED. The preview carries 84 photo-backed
+IDs without adding a production LED writer or changing positional draft keys.
+After the final classification update, focused LED-page tests passed 8/8; the
+required full no-write suite passed 577/577 in 36.160s. No feature report was
+sent after the photographed repeat.
+Details:`docs/KEYBOARD_LED_PHOTO_MAPPING_2026-10-29.md`.
+
 ## Stadium per-ID colors and clockwise order verified — 2026-10-29
 
 Applied IDs10–19 as ten fixed distinct colors in one API-v4 session,leaving

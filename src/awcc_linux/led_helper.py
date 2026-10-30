@@ -1,4 +1,4 @@
-"""Fixed, separately authorized chassis-logo trial; never a generic HID proxy."""
+"""Bounded trials and one-frame writes for reviewed chassis zones."""
 from __future__ import annotations
 
 import fcntl
@@ -20,6 +20,8 @@ SESSION_COMMAND = "test-api4-session-lid-cyan-3s-violet-fallback"
 RGB_COMMAND = "test-api4-front-logo-rgb-2s-violet-fallback"
 STADIUM_COMMAND = "test-api4-stadium-10-19-red-sweep-violet-logo-fallback"
 STADIUM_PALETTE_COMMAND = "test-api4-stadium-10-19-fixed-palette"
+LOGO_MORPH_COMMAND = "test-api4-logo-red-blue-morph-no-recovery"
+APPLY_COMMAND = "apply-chassis-frame"
 CYAN = (32, 96, 128)
 VIOLET = (96, 64, 128)
 RED = (128, 0, 0)
@@ -42,10 +44,37 @@ def packet(rgb, zone=1):
     return bytes((0, 3, 0x27, *rgb, 0, 1, zone)) + bytes(25)
 
 
+def applied_packet(rgb, zone):
+    if type(zone) is not int or zone not in (1, *range(10, 20)):
+        raise ValueError("Only verified chassis zones are allowed.")
+    if (type(rgb) is not tuple or len(rgb) != 3
+            or any(type(value) is not int or not 0 <= value <= 255 for value in rgb)):
+        raise ValueError("Invalid chassis RGB value.")
+    return bytes((0, 3, 0x27, *rgb, 0, 1, zone)) + bytes(25)
+
+
 def control_packet(kind):
     if kind not in (1, 3, 4):
         raise ValueError("Only new, finish/play and remove controls are allowed.")
     return bytes((0, 3, 0x21, 0, kind, 0xff, 0xff)) + bytes(27)
+
+
+def logo_morph_packets():
+    """Fixed volatile API-v4 logo morph; no save/default/startup opcode."""
+    def padded(values):
+        return bytes(values) + bytes(34 - len(values))
+
+    actions = (
+        2, 7, 0xCF, 0, 0x64, 255, 0, 0,
+        2, 7, 0xCF, 0, 0x64, 0, 0, 255,
+    )
+    return (
+        control_packet(4),
+        control_packet(1),
+        padded((0, 3, 0x23, 1, 0, 1, 1)),
+        padded((0, 3, 0x24, *actions)),
+        control_packet(3),
+    )
 
 
 def protected_fd(path, flags, mode=0o600):
@@ -163,6 +192,25 @@ class ChassisPort:
         for report in reports:
             if time.monotonic() >= deadline:
                 raise RuntimeError("LED session deadline exceeded.")
+            acknowledgements.append(self.send_control_output(report))
+        return acknowledgements
+
+    def set_applied_colors(self, colors, deadline):
+        reports = [control_packet(4), control_packet(1)]
+        reports.extend(applied_packet(rgb, zone) for zone, rgb in colors)
+        reports.append(control_packet(3))
+        acknowledgements = []
+        for report in reports:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("LED session deadline exceeded.")
+            acknowledgements.append(self.send_control_output(report))
+        return acknowledgements
+
+    def set_logo_morph(self, deadline):
+        acknowledgements = []
+        for report in logo_morph_packets():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("LED morph deadline exceeded.")
             acknowledgements.append(self.send_control_output(report))
         return acknowledgements
 
@@ -332,11 +380,65 @@ def api4_stadium_palette_trial(port, emit=lambda event: None, monotonic=time.mon
     return result
 
 
+def _read_applied_colors(stream):
+    raw = stream.read(4097)
+    if len(raw) > 4096:
+        raise ValueError("LED payload is too large.")
+    def object_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate LED payload key.")
+            result[key] = value
+        return result
+    data = json.loads(raw, object_pairs_hook=object_pairs)
+    if set(data) != {"colors"} or type(data["colors"]) is not list:
+        raise ValueError("Invalid LED payload schema.")
+    colors = tuple((item[0], tuple(item[1:])) for item in data["colors"]
+                   if type(item) is list and len(item) == 4)
+    if len(colors) != len(data["colors"]):
+        raise ValueError("Invalid LED color entry.")
+    zones = tuple(zone for zone, _rgb in colors)
+    if zones not in ((1,), tuple(range(10, 20))):
+        raise ValueError("A complete reviewed chassis region is required.")
+    for zone, rgb in colors:
+        applied_packet(rgb, zone)
+    return colors
+
+
+def apply_frame(port, colors, monotonic=time.monotonic):
+    result = dict(operation="chassis-apply-frame", zones=[zone for zone, _rgb in colors],
+                  ack_count=0, color_verified=False, error="")
+    try:
+        status = port.status()
+        if status["status_code"] == 34:
+            raise RuntimeError("Controller reports API v4 busy status 34.")
+        result["ack_count"] = len(port.set_applied_colors(colors, monotonic() + 5))
+    except (Exception, KeyboardInterrupt) as exc:
+        result["error"] = str(exc) or type(exc).__name__
+    return result
+
+
+def api4_logo_morph_trial(port, monotonic=time.monotonic):
+    result = dict(operation="led-api4-logo-red-blue-morph", target=1,
+                  ack_count=0, effect_verified=False, recovery_requested=False,
+                  persistence_requested=False, error="")
+    try:
+        status = port.status()
+        if status["status_code"] == 34:
+            raise RuntimeError("Controller reports API v4 busy status 34.")
+        result["ack_count"] = len(port.set_logo_morph(monotonic() + 5))
+    except (Exception, KeyboardInterrupt) as exc:
+        result["error"] = str(exc) or type(exc).__name__
+    return result
+
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if os.geteuid() != 0 or args not in (["check"], [COMMAND], [CONTROL_OUTPUT_COMMAND],
                                          [SESSION_COMMAND], [RGB_COMMAND], [STADIUM_COMMAND],
-                                         [STADIUM_PALETTE_COMMAND]):
+                                         [STADIUM_PALETTE_COMMAND], [LOGO_MORPH_COMMAND],
+                                         [APPLY_COMMAND]):
         return 64
     lock = None
     port = None
@@ -344,6 +446,7 @@ def main(argv=None):
         lock = protected_fd("/run/awcc-x17r1-led.lock", os.O_CREAT | os.O_RDWR)
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         deadline = time.monotonic() + 10
+        colors = _read_applied_colors(sys.stdin) if args == [APPLY_COMMAND] else None
         port = ChassisPort()
         if time.monotonic() >= deadline:
             raise RuntimeError("Preflight expired before any LED write.")
@@ -351,6 +454,8 @@ def main(argv=None):
             result = dict(operation="led-preflight", hardware_writes=False, mapping_verified=False)
         else:
             def interrupted(_number, _frame):
+                if args in ([APPLY_COMMAND], [LOGO_MORPH_COMMAND]):
+                    raise RuntimeError("Interrupted; automatic recovery was not requested.")
                 raise RuntimeError("Interrupted; attempting violet fallback.")
             def emit(event):
                 if event["event"] in ("violet-fallback-attempt", "violet-session-fallback-attempt",
@@ -360,7 +465,13 @@ def main(argv=None):
                 print(json.dumps(event), flush=True)
             for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
                 signal.signal(number, interrupted)
-            if args == [STADIUM_PALETTE_COMMAND]:
+            if args == [LOGO_MORPH_COMMAND]:
+                result = api4_logo_morph_trial(port)
+                result["transport"] = "api4-control-session"
+            elif args == [APPLY_COMMAND]:
+                result = apply_frame(port, colors)
+                result["transport"] = "api4-control-session"
+            elif args == [STADIUM_PALETTE_COMMAND]:
                 result = api4_stadium_palette_trial(port, emit=emit)
                 result["transport"] = "api4-control-session"
             elif args == [STADIUM_COMMAND]:
@@ -378,7 +489,7 @@ def main(argv=None):
                 result["transport"] = "control-output" if args == [CONTROL_OUTPUT_COMMAND] else "interrupt-out"
         print(json.dumps(result), flush=True)
         return 1 if result.get("error") else 0
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, ValueError, TypeError) as exc:
         print(json.dumps(dict(error=str(exc), hardware_state="not verified")), flush=True)
         return 1
     finally:

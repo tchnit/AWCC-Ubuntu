@@ -18,7 +18,8 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+gi.require_version("Gsk", "4.0")
+from gi.repository import Adw, Gdk, Gio, GLib, Gsk, Gtk
 
 from awcc_linux.backend import HardwareBackend
 from awcc_linux.models import AwccFan, Fan, Temperature
@@ -1712,19 +1713,139 @@ class DashboardControlTests(unittest.TestCase):
 
     def test_default_dashboard_shares_single_nvidia_query_per_snapshot(self) -> None:
         backend = HardwareBackend(Path(self.temp.name))
-        with patch("awcc_linux.ui.ProfileClient", return_value=self.profile), patch(
+        with patch("awcc_linux.nvidia_telemetry.shutil.which", return_value="/usr/bin/nvidia-smi"), patch(
+            "awcc_linux.nvidia_telemetry.subprocess.run",
+            return_value=subprocess.CompletedProcess([], 0, "48.0, 300, 25, 2100\n", ""),
+        ) as run, patch("awcc_linux.ui.ProfileClient", return_value=self.profile), patch(
             "awcc_linux.ui.PowerProfilesClient", return_value=self.power
         ), patch("awcc_linux.ui.MaxSpeedClient", return_value=self.max_speed):
             dashboard = Dashboard(backend, self.notify, SettingsStore(Path(self.temp.name) / "shared_nvidia.json"))
             self.addCleanup(dashboard.close)
-
-        with patch("awcc_linux.nvidia_telemetry.shutil.which", return_value="/usr/bin/nvidia-smi"), patch(
-            "awcc_linux.nvidia_telemetry.subprocess.run",
-            return_value=subprocess.CompletedProcess([], 0, "48.0, 300, 25, 2100\n", ""),
-        ) as run:
+            run.reset_mock()
+            backend.nvidia_temperature_reader.__self__._last_time = -1.0
             snapshot = dashboard._read_snapshot()
 
         self.assertEqual(run.call_count, 1)
         self.assertEqual(snapshot.resources.gpu_mhz, 300.0)
         self.assertEqual(snapshot.resources.gpu_percent, 25.0)
         self.assertEqual(snapshot.resources.gpu_max_mhz, 2100.0)
+
+    def test_display_changed_with_invalid_selection_does_not_crash(self) -> None:
+        initial_settings = self.dashboard.settings
+        with patch.object(self.dashboard.color_row, "get_selected", return_value=Gtk.INVALID_LIST_POSITION):
+            self.dashboard._display_changed(self.dashboard.color_row, None)
+        self.assertEqual(self.dashboard.settings, initial_settings)
+
+        with patch.object(self.dashboard.theme_row, "get_selected", return_value=999):
+            self.dashboard._display_changed(self.dashboard.theme_row, None)
+        self.assertEqual(self.dashboard.settings, initial_settings)
+
+        with patch.object(self.dashboard.history_row, "get_selected", return_value=Gtk.INVALID_LIST_POSITION):
+            self.dashboard._display_changed(self.dashboard.history_row, None)
+        self.assertEqual(self.dashboard.settings, initial_settings)
+
+    def test_ui_components_survive_null_gtk_settings(self) -> None:
+        from awcc_linux.gauges import GaugeRing
+        from awcc_linux.history_chart import _xft_dpi
+
+        with patch("gi.repository.Gtk.Settings.get_default", return_value=None):
+            self.dashboard._sync_max_speed_motion()
+
+            ring = GaugeRing(segmented=True)
+            ring.set_speed(1500)
+            result = ring._animate(None, Mock(get_frame_time=lambda: 1_000_000))
+            self.assertEqual(result, GLib.SOURCE_CONTINUE)
+
+            dpi = _xft_dpi()
+            self.assertEqual(dpi, 96 * 1024)
+
+            chart = self.dashboard.history_chart.charts["cpu"]
+            surface = chart.plot.render(300, 150, time.clock_gettime(HISTORY_CLOCK))
+            self.assertIsNotNone(surface)
+
+    def test_render_survives_missing_theme_foreground_color(self) -> None:
+        from awcc_linux.gauges import GaugeRing
+        from awcc_linux.history_chart import HistoryPlot
+        from awcc_linux.telemetry_history import TelemetryHistory
+
+        plot = HistoryPlot(TelemetryHistory(), "cpu", "%", ())
+        with patch.object(plot, "get_style_context") as mock_ctx:
+            mock_ctx.return_value.lookup_color.return_value = (False, None)
+            surface = plot.render(300, 150, time.clock_gettime(HISTORY_CLOCK))
+            self.assertIsNotNone(surface)
+
+        ring = GaugeRing(segmented=False)
+        with patch.object(ring, "get_style_context") as mock_ctx:
+            mock_ctx.return_value.lookup_color.return_value = (False, None)
+            surface = ring.render(128)
+            self.assertIsNotNone(surface)
+
+        segmented_ring = GaugeRing(segmented=True)
+        with patch.object(segmented_ring, "get_style_context") as mock_ctx:
+            mock_ctx.return_value.lookup_color.return_value = (False, None)
+            surface = segmented_ring.render(128)
+            self.assertIsNotNone(surface)
+
+    def test_dashboard_lifecycle_survives_null_gdk_display(self) -> None:
+        from awcc_linux.ui import Dashboard
+
+        with patch("gi.repository.Gdk.Display.get_default", return_value=None):
+            dashboard = Dashboard(self.backend, Mock())
+            self.assertIsNotNone(dashboard)
+            dashboard.close()
+            self.assertTrue(dashboard.closed)
+
+    def test_snapshot_ready_monotonic_delivery_handles_clock_skew(self) -> None:
+        chart = self.dashboard.history_chart
+        chart.history.samples.clear()
+        base_hw = replace(self.state, captured_at=datetime.now().astimezone())
+
+        # Sample 1: delivered normally with monotonic_at
+        snap1 = DashboardSnapshot(base_hw, ResourceMetrics(cpu_mhz=2000, cpu_max_mhz=4000), monotonic_at=time.monotonic() - 0.05)
+        self.dashboard._snapshot_ready(snap1)
+        self.assertEqual(len(chart.history.samples), 1)
+
+        # Sample 2: simulate wall clock jumping backward/forward (captured_at shifted relative to real delivery)
+        # Even with wall clock skew, monotonic delivery and target_at clamping prevent dropping the sample.
+        snap2 = DashboardSnapshot(replace(base_hw, captured_at=snap1.hardware.captured_at - timedelta(seconds=2)),
+                                  ResourceMetrics(cpu_mhz=2500, cpu_max_mhz=4000),
+                                  monotonic_at=time.monotonic() - 0.02)
+        self.dashboard._snapshot_ready(snap2)
+        self.assertEqual(len(chart.history.samples), 2)
+        self.assertGreater(chart.history.samples[1][0], chart.history.samples[0][0])
+        self.assertEqual(chart.history.samples[1][1]["frequency"]["CPU"], 62.5)
+
+    def test_gauge_ring_caches_texture_and_rotates_in_snapshot_without_reallocating(self) -> None:
+        from awcc_linux.gauges import GaugeRing
+
+        ring = GaugeRing(segmented=True)
+        ring.fraction = 0.5
+        ring.rpm = 2500
+        ring.running = True
+
+        with patch.object(ring, "get_width", return_value=128), \
+             patch.object(ring, "get_height", return_value=128):
+            # Frame 1: initial frame at angle 0.0
+            snap1 = Gtk.Snapshot()
+            ring.do_snapshot(snap1)
+            cached_tex = ring._cached_texture
+            self.assertIsNotNone(cached_tex)
+            node1 = snap1.to_node()
+            self.assertIsNotNone(node1)
+            self.assertEqual(node1.get_node_type(), Gsk.RenderNodeType.TEXTURE_NODE)
+
+            # Frame 2: animation advances angle, texture must be reused across frames
+            ring.angle = 0.35
+            snap2 = Gtk.Snapshot()
+            ring.do_snapshot(snap2)
+            self.assertIs(ring._cached_texture, cached_tex)
+            node2 = snap2.to_node()
+            self.assertIsNotNone(node2)
+            self.assertEqual(node2.get_node_type(), Gsk.RenderNodeType.TRANSFORM_NODE)
+
+            # Frame 3: fraction update invalidates cache and regenerates base texture
+            ring.fraction = 0.75
+            snap3 = Gtk.Snapshot()
+            ring.do_snapshot(snap3)
+            self.assertIsNotNone(ring._cached_texture)
+            self.assertIsNot(ring._cached_texture, cached_tex)
