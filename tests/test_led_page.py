@@ -157,7 +157,7 @@ class LedPageTests(unittest.TestCase):
         self.assertTrue(client.closed)
 
     def test_regions_and_verified_stadium_order_no_touchpad(self):
-        self.assertEqual(set(self.page.region_buttons), {"keyboard", "power", "lid", "stadium"})
+        self.assertEqual(set(self.page.region_buttons), {"all", "keyboard", "power", "lid", "stadium"})
         self.assertIsNotNone(self.page.rear_preview.get_parent())
         self.assertFalse(self.page.rear_mark.get_focusable())
         self.assertFalse(self.page.rear_mark.get_can_target())
@@ -414,3 +414,110 @@ class LedPageTests(unittest.TestCase):
         self.page.sync_switch.set_active(False)
         self.assertIn("Chế độ đồng bộ: Tắt", self.page.sync_status.get_text())
         self.page.close()
+
+    def test_all_region_selection_colors_all_zones(self):
+        self.page.region_buttons["all"].set_active(True)
+        self.assertEqual(len(self.page.selected), len(self.page.zone_buttons))
+        self.page.hex_entry.set_text("#00E5D0")
+        self.page.brightness.set_value(90)
+        self.page._color_changed()
+        self.assertEqual(self.page.colors["power"], ("#00E5D0", 90))
+        self.assertEqual(self.page.colors["lid"], ("#00E5D0", 90))
+        self.assertEqual(self.page.colors["key-0-0"], ("#00E5D0", 90))
+
+    def test_apply_all_and_hardware_effect_buttons_dispatch_requests(self):
+        class FakeClient:
+            def __init__(self):
+                self.busy = False
+                self.closed = False
+                self.requested_all = None
+                self.requested_effect = None
+
+            def unavailable_reason(self, _target):
+                return None
+
+            def request(self, target, colors, callback):
+                return True
+
+            def request_all(self, kb, ch, callback):
+                self.requested_all = (kb, ch)
+                return True
+
+            def request_effect(self, zone, eff, c, cb, tempo, callback):
+                self.requested_effect = (zone, eff, c, cb, tempo)
+                return True
+
+            def close(self):
+                self.closed = True
+
+        client = FakeClient()
+        page = LedPage(self.store, client)
+        page.apply_all_button.emit("clicked")
+        self.assertIsNotNone(client.requested_all)
+        kb, ch = client.requested_all
+        self.assertEqual(len(kb), 84)
+        self.assertEqual(len(ch), 12)
+        self.assertEqual(ch[0][0], 0)
+        self.assertEqual(ch[1][0], 1)
+
+        page.effect_combo.set_selected(2)  # Breathing
+        self.assertTrue(page.effect_button.get_sensitive())
+        page.effect_button.emit("clicked")
+        self.assertIsNotNone(client.requested_effect)
+        zone, eff, color, color_b, tempo = client.requested_effect
+        self.assertEqual(eff, "breathing")
+
+        page.close()
+
+    def test_auto_apply_switch_dispatches_hardware_on_swatch_preset_and_dark(self):
+        class FakeClient:
+            def __init__(self):
+                self.busy = False
+                self.closed = False
+                self.calls = []
+
+            def unavailable_reason(self, _target):
+                return None
+
+            def request(self, target, colors, callback):
+                self.calls.append(("request", target, colors))
+                return True
+
+            def request_all(self, kb, ch, callback):
+                self.calls.append(("request_all", kb, ch))
+                return True
+
+            def request_effect(self, zone, eff, c, cb, tempo, callback):
+                self.calls.append(("request_effect", zone, eff, c, cb, tempo))
+                return True
+
+            def close(self):
+                self.closed = True
+
+        client = FakeClient()
+        page = LedPage(self.store, client)
+
+        self.assertTrue(page.auto_apply_switch.get_active())
+
+        # 1. Clicking swatch dispatches region write
+        page.region_buttons["power"].set_active(True)
+        page._swatch_clicked(None, "#FF0000")
+        self.assertTrue(any(call[0] == "request" and call[1] == "chassis" for call in client.calls))
+
+        # 2. Selecting preset dispatches request_all
+        client.calls.clear()
+        page.preset_combo.set_selected(2)  # Cyber Cyan
+        self.assertTrue(any(call[0] == "request_all" for call in client.calls))
+
+        # 3. Stealth button dispatches request_all
+        client.calls.clear()
+        page.stealth_button.emit("clicked")
+        self.assertTrue(any(call[0] == "request_all" for call in client.calls))
+
+        # 4. When auto-apply is toggled OFF, no auto dispatch occurs
+        page.auto_apply_switch.set_active(False)
+        client.calls.clear()
+        page._swatch_clicked(None, "#00FF00")
+        self.assertEqual(len(client.calls), 0)
+
+        page.close()

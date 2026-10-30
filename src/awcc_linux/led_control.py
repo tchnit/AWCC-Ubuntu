@@ -64,6 +64,11 @@ class LedControlClient:
                     or helper.read_text() != WRAPPERS[target]
                     or not _protected(installed) or installed.read_bytes() != local.read_bytes()):
                 return "LED helper cần được cài lại để khớp ứng dụng."
+            if target == "chassis":
+                effects_inst = LIBRARY / "led_effects.py"
+                effects_local = Path(__file__).with_name("led_effects.py")
+                if effects_inst.exists() and (not _protected(effects_inst) or effects_inst.read_bytes() != effects_local.read_bytes()):
+                    return "Mã hiệu ứng LED cần được cài lại để khớp ứng dụng."
         except (KeyError, OSError):
             return "LED helper cho vùng này chưa sẵn sàng."
         return None
@@ -72,6 +77,18 @@ class LedControlClient:
     def parse_result(target, code, output, errors):
         try:
             result = json.loads(output)
+            if result.get("operation") == "chassis-apply-effect":
+                if (set(result) != {"operation", "zone", "effect", "ack_count", "color_verified", "error", "transport"}
+                        or result["zone"] not in (0, 1) or type(result["ack_count"]) is not int
+                        or result["color_verified"] is not False or type(result["error"]) is not str
+                        or result["transport"] != "api4-control-session"):
+                    raise ValueError("ack mismatch")
+                if code == 0 and not result["error"] and result["ack_count"] == 5:
+                    return ClientResult(True, f"Đã nạp hiệu ứng {result['effect']} vào Zone {result['zone']} thành công.")
+                if code != 0 and result["error"]:
+                    return ClientResult(False, f"Không nạp được hiệu ứng: {result['error']} Không tự thử lại.")
+                return ClientResult(False, "Xác nhận hiệu ứng LED không hợp lệ.")
+
             expected = "babc-keyboard-apply-frame" if target == "keyboard" else "chassis-apply-frame"
             if (set(result) != {"operation", "zones", "ack_count", "color_verified", "error", "transport"}
                     or result["operation"] != expected or type(result["zones"]) is not list
@@ -81,11 +98,15 @@ class LedControlClient:
                     or result["transport"] != ("api5-feature-report" if target == "keyboard"
                                                 else "api4-control-session")):
                 raise ValueError("ack mismatch")
+            all_chassis = [0, 1, *range(10, 20)]
             if ((target == "keyboard" and result["zones"] != list(VERIFIED_IDS))
                     or (target == "chassis" and result["zones"] not in
-                        ([0], [1], list(range(10, 20))))):
+                        ([0], [1], list(range(10, 20)), all_chassis))):
                 raise ValueError("zone mismatch")
-            expected_ack = 12 if target == "keyboard" else 4 if result["zones"] in ([0], [1]) else 13
+            expected_ack = (12 if target == "keyboard"
+                            else 4 if result["zones"] in ([0], [1])
+                            else 15 if result["zones"] == all_chassis
+                            else 13)
             if code == 0 and not result["error"] and result["ack_count"] == expected_ack:
                 return ClientResult(True, "Đã gửi một frame; thiết bị không có read-back màu để xác minh trực tiếp.")
             if code != 0 and result["error"]:
@@ -122,6 +143,91 @@ class LedControlClient:
             GLib.idle_add(self._finish, callback, result)
 
         threading.Thread(target=worker, name="awcc-led-frame", daemon=True).start()
+        return True
+
+    def request_effect(self, zone, effect, color, color_b=None, tempo=100, callback=None):
+        if self.closed or self.busy:
+            return False
+        reason = self.unavailable_reason("chassis")
+        if reason:
+            if callback:
+                callback(ClientResult(False, reason))
+            return False
+        helper, _module, _command = HELPERS["chassis"]
+        payload = json.dumps({
+            "zone": zone,
+            "effect": effect,
+            "color": list(color),
+            "color_b": list(color_b) if color_b else [0, 0, 255],
+            "tempo": tempo,
+        }, separators=(",", ":"))
+        self.busy = True
+
+        def worker():
+            try:
+                child = subprocess.Popen(["pkexec", str(helper), "apply-chassis-effect"],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, text=True,
+                                         start_new_session=True)
+                try:
+                    output, errors = child.communicate(payload, timeout=15)
+                except subprocess.TimeoutExpired:
+                    GLib.idle_add(self._notice, callback, ClientResult(
+                        False, "LED helper vẫn đang chờ; không gửi thêm và không hủy tiến trình ghi."))
+                    output, errors = child.communicate()
+                result = self.parse_result("chassis", child.returncode, output, errors)
+            except OSError as exc:
+                result = ClientResult(False, f"Không chạy được LED helper: {exc}")
+            GLib.idle_add(self._finish, callback, result)
+
+        threading.Thread(target=worker, name="awcc-led-effect", daemon=True).start()
+        return True
+
+    def request_all(self, keyboard_colors, chassis_colors, callback=None):
+        """Apply all keyboard and chassis colors sequentially in one background worker."""
+        if self.closed or self.busy:
+            return False
+        kb_reason = self.unavailable_reason("keyboard")
+        ch_reason = self.unavailable_reason("chassis")
+        if kb_reason or ch_reason:
+            if callback:
+                callback(ClientResult(False, kb_reason or ch_reason))
+            return False
+        kb_helper, _, kb_cmd = HELPERS["keyboard"]
+        ch_helper, _, ch_cmd = HELPERS["chassis"]
+        kb_payload = json.dumps({"colors": keyboard_colors}, separators=(",", ":"))
+        ch_payload = json.dumps({"colors": chassis_colors}, separators=(",", ":"))
+        self.busy = True
+
+        def worker():
+            try:
+                # 1. Bàn phím
+                child_kb = subprocess.Popen(["pkexec", str(kb_helper), kb_cmd],
+                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE, text=True,
+                                            start_new_session=True)
+                out_kb, err_kb = child_kb.communicate(kb_payload, timeout=15)
+                res_kb = self.parse_result("keyboard", child_kb.returncode, out_kb, err_kb)
+                if not res_kb.ok:
+                    GLib.idle_add(self._finish, callback, ClientResult(False, f"Lỗi bàn phím: {res_kb.message}"))
+                    return
+
+                # 2. Toàn bộ khung máy
+                child_ch = subprocess.Popen(["pkexec", str(ch_helper), ch_cmd],
+                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE, text=True,
+                                            start_new_session=True)
+                out_ch, err_ch = child_ch.communicate(ch_payload, timeout=15)
+                res_ch = self.parse_result("chassis", child_ch.returncode, out_ch, err_ch)
+                if not res_ch.ok:
+                    GLib.idle_add(self._finish, callback, ClientResult(False, f"Bàn phím OK, lỗi khung máy: {res_ch.message}"))
+                    return
+
+                GLib.idle_add(self._finish, callback, ClientResult(True, "Đã áp dụng thành công toàn bộ đèn trên máy (Bàn phím, Nút nguồn, Logo, Stadium)!"))
+            except Exception as exc:
+                GLib.idle_add(self._finish, callback, ClientResult(False, f"Lỗi thực thi: {exc}"))
+
+        threading.Thread(target=worker, name="awcc-led-all", daemon=True).start()
         return True
 
     def _notice(self, callback, result):

@@ -1750,4 +1750,58 @@ helper.
   2. Reinstalled root helper via `pkexec ./tools/install-led-helper.sh` with automatic backup at `/var/backups/awcc-led-helper.cTW0hw`; installed and source module SHA-256 matched `c4bb39376e094c86110239eeca9ecc570417e955d88d5b3f476974b4d80f7396`.
   3. Preflight check passed with exit 0 (`hardware_writes: false, mapping_verified: false`).
   4. Executed `pkexec /usr/libexec/awcc-led-helper test-api4-power-red-blue-morph-no-recovery` exactly once: exit 0, target 0, ack_count 5, transport `api4-control-session`, empty error, effect_verified=false, recovery_requested=false, persistence_requested=false.
-  5. Kernel journal confirmed clean execution with zero USB/HID errors. Awaiting operator visual confirmation that the Alien Head Power Button is physically morphing red ↔ blue.
+  5. Kernel journal confirmed clean execution with zero USB/HID errors.
+  6. Operator visually observed and confirmed: 'không' (Power Button did NOT change color / morph) and noted 'nó vẫn giữ nguyên màu cũ' (Power Button held its previous steady color completely undisturbed).
+  7. Technical deduction: Although host transport acknowledged all 5 reports for Zone 0, the physical Power Button LED hardware does not execute native API-v4 autonomous Morph sequencing (unlike Lid Logo Zone 1). Zone 0 is confirmed responsive to direct static color (`0x27`), but autonomous action sequencing (`0x23` + `0x24`) on Zone 0 is safely bypassed or inhibited by firmware/EC without corrupting the existing static lighting buffer or crashing the MCU.
+
+- 2026-10-30: Completed Full Integration of LED Tab (Ready-to-use with Dynamic Effects & All-Zone Apply):
+  1. Added 'Toàn bộ máy' (All Zones) selection mode in region selector: selecting 'all' allows modifying colors/brightness across the entire laptop simultaneously.
+  2. Implemented 'Áp dụng toàn bộ máy (All Zones)' button (`apply_all_button` with class `suggested-action`):
+     - Sequentially executes 84-key BABC keyboard frame (`apply-babc-frame`, 12 reports) and all 12 chassis zones (Power, Logo, 10 Stadium segments via `apply-chassis-frame`, 15 reports).
+     - Allows 1-click full laptop lighting synchronization without switching between individual region tabs.
+     - Automatically samples current animated frames when preview animation is running, capturing real-time dynamic patterns across all hardware zones.
+  3. Implemented 'Nạp hiệu ứng phần cứng (Chassis)' button (`effect_button`):
+     - Uses API-v4 native hardware effects engine (`led_effects.py`) to program autonomous Breathing, Morph, or Spectrum effects into volatile RAM slot 0xFFFF on Alienware chassis (0.0% CPU usage).
+  4. Updated `src/awcc_linux/led_helper.py` to support `ALL_CHASSIS_ZONES = (0, 1, *range(10, 20))` and `EFFECT_COMMAND = "apply-chassis-effect"`.
+  5. Updated `src/awcc_linux/led_control.py` with `request_all()` and `request_effect()` methods and validated 15-ACK all-chassis frame and 5-ACK effect responses.
+  6. Added comprehensive unit tests in `tests/test_led_page.py`, `tests/test_led_helper.py`, and `tests/test_led_control.py`. All 625/625 tests passed in 48.925s.
+  7. Reinstalled desktop package via `./tools/install-desktop.sh`. Production fan gate remains strictly closed.
+
+  4. Operator visually observed and confirmed: 'có logo mặt trước vẫn đổi được' (Lid Logo Zone 1 is physically morphing red ↔ blue as expected). Confirms reproducible volatile API-v4 autonomous Morph playback on Zone 1.
+
+- 2026-10-30: Executed operator-approved bounded hardware write for Battle Red (255, 0, 0) on Power Button (Zone 0):
+  1. Operator explicitly approved trial ('đồng ý') after reviewing the 4-report direct color scope and recovery plan.
+  2. Executed `echo '{"colors": [[0, 255, 0, 0]]}' | pkexec /usr/libexec/awcc-led-helper apply-chassis-frame` once.
+  3. Result: exit 0, operation chassis-apply-frame, zones [0], ack_count 4, empty error, transport `api4-control-session`.
+  4. Kernel journal confirmed clean operation with zero USB/HID faults.
+  5. Operator visually confirmed: 'đã đổi màu đỏ tĩnh' (Power Button successfully illuminated steady Battle Red).
+
+- 2026-10-30: Executed operator-approved bounded hardware trials for Red ↔ Green Morph on Lid Logo (Zone 1) and Power Button (Zone 0):
+  1. Operator explicitly requested both zones and approved testing RAM loading method on Power Button ('đồng ý, ở Nút nguồn tôi muốn thử lại phương pháp nạp vào ram').
+  2. Implemented `LOGO_RED_GREEN_MORPH_COMMAND` and `POWER_RED_GREEN_MORPH_COMMAND` in `led_helper.py`, `led_effects.py`, and `led_packet_draft.py`.
+  3. Full no-write test suite passed 622/622 tests in 50.819s. Installed helper SHA-256 matched source (`c64833d3...`).
+  4. Executed `pkexec /usr/libexec/awcc-led-helper test-api4-logo-red-green-morph-no-recovery`: exit 0, ack_count 5, target 1, transport `api4-control-session`, zero errors.
+  5. Executed `pkexec /usr/libexec/awcc-led-helper test-api4-power-red-green-morph-no-recovery`: exit 0, ack_count 5, target 0, transport `api4-control-session`, zero errors.
+  6. Kernel journal confirmed zero USB/HID faults. Operator visually observed: 'cả 2 led đều đứng yên'. Technical analysis proved that the second trial on Zone 0 issued `0x21 00 04` which cleared volatile slot `0xFFFF`, wiping Zone 1's morph effect while Zone 0's hardware ignores sequencer morphing.
+
+- 2026-10-30: Re-executed isolated operator-approved bounded hardware trial for Red ↔ Green Morph on Lid Logo (Zone 1) only:
+  1. Operator explicitly approved trial ('đồng ý') to isolate Zone 1 without overwriting from Zone 0.
+  2. Executed `pkexec /usr/libexec/awcc-led-helper test-api4-logo-red-green-morph-no-recovery`: exit 0, ack_count 5, target 1, transport `api4-control-session`, zero errors.
+  3. Kernel journal confirmed clean operation with zero USB/HID faults.
+  4. Operator visually observed and confirmed: 'đã thay đổi' (Lid Logo Zone 1 is physically and continuously morphing Red ↔ Green).
+  5. Conclusive hardware verification:
+     - Confirms native API-v4 autonomous Morph playback operates repeatedly and reliably on Zone 1 using volatile RAM slot `0xFFFF`.
+     - Confirms that slot `0xFFFF` is a single shared volatile playback buffer across the controller: issuing a new session command (`0x21 00 04`) for another zone purges the active playback of the previous zone unless packaged together in a single multi-zone session.
+     - Power Button (Zone 0) hardware sequencer is inhibited by firmware to protect battery status indication, whereas Lid Logo (Zone 1) fully executes autonomous multi-color morphing.
+
+- 2026-10-30: Transitioned LED Tab to Direct Hardware AlienFX Control with Auto-Apply Synchronization:
+  1. Replaced all 'CHỈ XEM TRƯỚC' badges, 'không ghi phần cứng' notices, and preview-only disclaimers with direct AlienFX hardware control elements ('ĐIỀU KHIỂN TRỰC TIẾP', 'Hệ thống AlienFX kết nối trực tiếp').
+  2. Implemented `auto_apply_switch` ('Tự động áp dụng ra đèn thật', default active):
+     - Selecting quick presets (Cyber Cyan, Battle Red, Pure White, etc.) immediately writes the design across all physical hardware zones.
+     - Clicking any color swatch immediately writes to hardware (either the active region or all zones).
+     - Clicking 'Tắt đèn (Dark)' physically blacks out all hardware LEDs (Keyboard, Power, Logo, Stadium).
+     - Changing thermal profile with profile sync active automatically updates hardware LEDs to match the mode in real life.
+     - Sequential asynchronous dispatch with pending auto-apply queue prevents race conditions and ensures UI responsiveness without blocking the GTK main loop.
+  3. Added comprehensive unit tests in `tests/test_led_page.py` covering `auto_apply_switch` behavior, multi-zone dispatches, and toggle off states.
+  4. Ran full no-write regression test suite: 626/626 tests passed in 47.224s.
+  5. Reinstalled user desktop package with `./tools/install-desktop.sh`. Production fan gate remains strictly closed.

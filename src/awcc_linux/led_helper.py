@@ -14,6 +14,13 @@ import struct
 import sys
 import time
 
+from .led_effects import (
+    build_breathing_packets,
+    build_morph_packets,
+    build_pulse_packets,
+    build_spectrum_packets,
+)
+
 COMMAND = "test-lid-cyan-3s-violet-fallback"
 CONTROL_OUTPUT_COMMAND = "test-lid-control-output-cyan-3s-violet-fallback"
 SESSION_COMMAND = "test-api4-session-lid-cyan-3s-violet-fallback"
@@ -23,7 +30,10 @@ STADIUM_COMMAND = "test-api4-stadium-10-19-red-sweep-violet-logo-fallback"
 STADIUM_PALETTE_COMMAND = "test-api4-stadium-10-19-fixed-palette"
 LOGO_MORPH_COMMAND = "test-api4-logo-red-blue-morph-no-recovery"
 POWER_MORPH_COMMAND = "test-api4-power-red-blue-morph-no-recovery"
+LOGO_RED_GREEN_MORPH_COMMAND = "test-api4-logo-red-green-morph-no-recovery"
+POWER_RED_GREEN_MORPH_COMMAND = "test-api4-power-red-green-morph-no-recovery"
 APPLY_COMMAND = "apply-chassis-frame"
+EFFECT_COMMAND = "apply-chassis-effect"
 CYAN = (32, 96, 128)
 VIOLET = (96, 64, 128)
 RED = (128, 0, 0)
@@ -61,7 +71,7 @@ def control_packet(kind):
     return bytes((0, 3, 0x21, 0, kind, 0xff, 0xff)) + bytes(27)
 
 
-def logo_morph_packets(zone=1):
+def logo_morph_packets(zone=1, color_a=(255, 0, 0), color_b=(0, 0, 255)):
     """Fixed volatile API-v4 morph; no save/default/startup opcode."""
     if zone not in (0, 1):
         raise ValueError("Only verified power (0) and logo (1) zones are allowed.")
@@ -69,8 +79,8 @@ def logo_morph_packets(zone=1):
         return bytes(values) + bytes(34 - len(values))
 
     actions = (
-        2, 7, 0xCF, 0, 0x64, 255, 0, 0,
-        2, 7, 0xCF, 0, 0x64, 0, 0, 255,
+        2, 7, 0xCF, 0, 0x64, *color_a,
+        2, 7, 0xCF, 0, 0x64, *color_b,
     )
     return (
         control_packet(4),
@@ -83,6 +93,15 @@ def logo_morph_packets(zone=1):
 
 def power_morph_packets():
     return logo_morph_packets(zone=0)
+
+
+def logo_red_green_morph_packets():
+    return logo_morph_packets(zone=1, color_a=(255, 0, 0), color_b=(0, 255, 0))
+
+
+def power_red_green_morph_packets():
+    return logo_morph_packets(zone=0, color_a=(255, 0, 0), color_b=(0, 255, 0))
+
 
 
 
@@ -228,6 +247,30 @@ class ChassisPort:
         for report in power_morph_packets():
             if time.monotonic() >= deadline:
                 raise RuntimeError("LED morph deadline exceeded.")
+            acknowledgements.append(self.send_control_output(report))
+        return acknowledgements
+
+    def set_logo_red_green_morph(self, deadline):
+        acknowledgements = []
+        for report in logo_red_green_morph_packets():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("LED morph deadline exceeded.")
+            acknowledgements.append(self.send_control_output(report))
+        return acknowledgements
+
+    def set_power_red_green_morph(self, deadline):
+        acknowledgements = []
+        for report in power_red_green_morph_packets():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("LED morph deadline exceeded.")
+            acknowledgements.append(self.send_control_output(report))
+        return acknowledgements
+
+    def set_effect_packets(self, packets, deadline):
+        acknowledgements = []
+        for report in packets:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("LED effect deadline exceeded.")
             acknowledgements.append(self.send_control_output(report))
         return acknowledgements
 
@@ -428,6 +471,9 @@ def api4_stadium_palette_trial(port, emit=lambda event: None, monotonic=time.mon
     return result
 
 
+ALL_CHASSIS_ZONES = (0, 1, *range(10, 20))
+
+
 def _read_applied_colors(stream):
     raw = stream.read(4097)
     if len(raw) > 4096:
@@ -447,11 +493,73 @@ def _read_applied_colors(stream):
     if len(colors) != len(data["colors"]):
         raise ValueError("Invalid LED color entry.")
     zones = tuple(zone for zone, _rgb in colors)
-    if zones not in ((0,), (1,), tuple(range(10, 20))):
+    if zones not in ((0,), (1,), tuple(range(10, 20)), ALL_CHASSIS_ZONES):
         raise ValueError("A complete reviewed chassis region is required.")
     for zone, rgb in colors:
         applied_packet(rgb, zone)
     return colors
+
+
+def _read_applied_effect(stream):
+    raw = stream.read(4097)
+    if len(raw) > 4096:
+        raise ValueError("LED effect payload is too large.")
+    def object_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate LED payload key.")
+            result[key] = value
+        return result
+    data = json.loads(raw, object_pairs_hook=object_pairs)
+    allowed_keys = {"effect", "zone", "color", "color_b", "tempo"}
+    if not isinstance(data, dict) or not set(data).issubset(allowed_keys) or "effect" not in data or "zone" not in data:
+        raise ValueError("Invalid LED effect payload schema.")
+    effect = data["effect"]
+    if effect not in ("morph", "breathing", "spectrum", "pulse"):
+        raise ValueError("Unsupported chassis effect type.")
+    zone = data["zone"]
+    if type(zone) is not int or zone not in (0, 1):
+        raise ValueError("Only verified power (0) and logo (1) zones are allowed for hardware effects.")
+    color = data.get("color", [255, 255, 255])
+    if (type(color) not in (list, tuple) or len(color) != 3
+            or any(type(c) is not int or not 0 <= c <= 255 for c in color)):
+        raise ValueError("Invalid effect color RGB.")
+    color_b = data.get("color_b", [0, 0, 255])
+    if (type(color_b) not in (list, tuple) or len(color_b) != 3
+            or any(type(c) is not int or not 0 <= c <= 255 for c in color_b)):
+        raise ValueError("Invalid effect color_b RGB.")
+    tempo = data.get("tempo", 100)
+    if type(tempo) is not int or not 1 <= tempo <= 255:
+        raise ValueError("Invalid effect tempo.")
+    return dict(effect=effect, zone=zone, color=tuple(color), color_b=tuple(color_b), tempo=tempo)
+
+
+def apply_effect(port, effect_params, monotonic=time.monotonic):
+    result = dict(operation="chassis-apply-effect", zone=effect_params["zone"],
+                  effect=effect_params["effect"], ack_count=0, color_verified=False, error="")
+    try:
+        status = port.status()
+        if status["status_code"] == 34:
+            raise RuntimeError("Controller reports API v4 busy status 34.")
+        eff = effect_params["effect"]
+        z = effect_params["zone"]
+        c = effect_params["color"]
+        t = effect_params["tempo"]
+        if eff == "breathing":
+            packets = build_breathing_packets(z, c, tempo=t)
+        elif eff == "morph":
+            packets = build_morph_packets(z, c, effect_params["color_b"], tempo=t)
+        elif eff == "spectrum":
+            packets = build_spectrum_packets(z, tempo=t)
+        elif eff == "pulse":
+            packets = build_pulse_packets(z, c, tempo=t)
+        else:
+            raise ValueError(f"Unknown effect: {eff}")
+        result["ack_count"] = len(port.set_effect_packets(packets, monotonic() + 5))
+    except (Exception, KeyboardInterrupt) as exc:
+        result["error"] = str(exc) or type(exc).__name__
+    return result
 
 
 def apply_frame(port, colors, monotonic=time.monotonic):
@@ -495,12 +603,43 @@ def api4_power_morph_trial(port, monotonic=time.monotonic):
     return result
 
 
+def api4_logo_red_green_morph_trial(port, monotonic=time.monotonic):
+    result = dict(operation="led-api4-logo-red-green-morph", target=1,
+                  ack_count=0, effect_verified=False, recovery_requested=False,
+                  persistence_requested=False, error="")
+    try:
+        status = port.status()
+        if status["status_code"] == 34:
+            raise RuntimeError("Controller reports API v4 busy status 34.")
+        result["ack_count"] = len(port.set_logo_red_green_morph(monotonic() + 5))
+    except (Exception, KeyboardInterrupt) as exc:
+        result["error"] = str(exc) or type(exc).__name__
+    return result
+
+
+def api4_power_red_green_morph_trial(port, monotonic=time.monotonic):
+    result = dict(operation="led-api4-power-red-green-morph", target=0,
+                  ack_count=0, effect_verified=False, recovery_requested=False,
+                  persistence_requested=False, error="")
+    try:
+        status = port.status()
+        if status["status_code"] == 34:
+            raise RuntimeError("Controller reports API v4 busy status 34.")
+        result["ack_count"] = len(port.set_power_red_green_morph(monotonic() + 5))
+    except (Exception, KeyboardInterrupt) as exc:
+        result["error"] = str(exc) or type(exc).__name__
+    return result
+
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if os.geteuid() != 0 or args not in (["check"], [COMMAND], [CONTROL_OUTPUT_COMMAND],
                                          [SESSION_COMMAND], [POWER_COMMAND], [RGB_COMMAND],
                                          [STADIUM_COMMAND], [STADIUM_PALETTE_COMMAND],
-                                         [LOGO_MORPH_COMMAND], [POWER_MORPH_COMMAND], [APPLY_COMMAND]):
+                                         [LOGO_MORPH_COMMAND], [POWER_MORPH_COMMAND],
+                                         [LOGO_RED_GREEN_MORPH_COMMAND],
+                                         [POWER_RED_GREEN_MORPH_COMMAND], [APPLY_COMMAND],
+                                         [EFFECT_COMMAND]):
         return 64
     lock = None
     port = None
@@ -509,6 +648,7 @@ def main(argv=None):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         deadline = time.monotonic() + 10
         colors = _read_applied_colors(sys.stdin) if args == [APPLY_COMMAND] else None
+        effect_params = _read_applied_effect(sys.stdin) if args == [EFFECT_COMMAND] else None
         port = ChassisPort()
         if time.monotonic() >= deadline:
             raise RuntimeError("Preflight expired before any LED write.")
@@ -516,7 +656,9 @@ def main(argv=None):
             result = dict(operation="led-preflight", hardware_writes=False, mapping_verified=False)
         else:
             def interrupted(_number, _frame):
-                if args in ([APPLY_COMMAND], [LOGO_MORPH_COMMAND], [POWER_MORPH_COMMAND]):
+                if args in ([APPLY_COMMAND], [EFFECT_COMMAND], [LOGO_MORPH_COMMAND],
+                            [POWER_MORPH_COMMAND], [LOGO_RED_GREEN_MORPH_COMMAND],
+                            [POWER_RED_GREEN_MORPH_COMMAND]):
                     raise RuntimeError("Interrupted; automatic recovery was not requested.")
                 raise RuntimeError("Interrupted; attempting violet fallback.")
             def emit(event):
@@ -530,11 +672,20 @@ def main(argv=None):
             if args == [LOGO_MORPH_COMMAND]:
                 result = api4_logo_morph_trial(port)
                 result["transport"] = "api4-control-session"
+            elif args == [LOGO_RED_GREEN_MORPH_COMMAND]:
+                result = api4_logo_red_green_morph_trial(port)
+                result["transport"] = "api4-control-session"
             elif args == [POWER_MORPH_COMMAND]:
                 result = api4_power_morph_trial(port)
                 result["transport"] = "api4-control-session"
+            elif args == [POWER_RED_GREEN_MORPH_COMMAND]:
+                result = api4_power_red_green_morph_trial(port)
+                result["transport"] = "api4-control-session"
             elif args == [APPLY_COMMAND]:
                 result = apply_frame(port, colors)
+                result["transport"] = "api4-control-session"
+            elif args == [EFFECT_COMMAND]:
+                result = apply_effect(port, effect_params)
                 result["transport"] = "api4-control-session"
             elif args == [STADIUM_PALETTE_COMMAND]:
                 result = api4_stadium_palette_trial(port, emit=emit)

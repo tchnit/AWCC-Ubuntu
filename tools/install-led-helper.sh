@@ -16,7 +16,7 @@ m = p.lstat()
 if not stat.S_ISREG(m.st_mode) or m.st_uid != 0 or m.st_mode & 0o022:
     raise SystemExit("Unsafe installed package initializer")
 '
-targets=("$LIB_DIR/led_helper.py" /usr/libexec/awcc-led-helper /usr/share/polkit-1/actions/io.github.awcclinux.LedControl.policy)
+targets=("$LIB_DIR/led_helper.py" "$LIB_DIR/led_effects.py" /usr/libexec/awcc-led-helper /usr/share/polkit-1/actions/io.github.awcclinux.LedControl.policy)
 BACKUP_DIR="$(mktemp -d /var/backups/awcc-led-helper.XXXXXX)"
 for i in "${!targets[@]}"; do
   target="${targets[$i]}"
@@ -39,8 +39,9 @@ rollback() {
 }
 trap rollback ERR
 install -m 0644 "$PROJECT_DIR/src/awcc_linux/led_helper.py" "${targets[0]}"
-install -m 0755 "$PROJECT_DIR/data/awcc-led-helper" "${targets[1]}"
-install -m 0644 "$PROJECT_DIR/data/io.github.awcclinux.LedControl.policy" "${targets[2]}"
+install -m 0644 "$PROJECT_DIR/src/awcc_linux/led_effects.py" "${targets[1]}"
+install -m 0755 "$PROJECT_DIR/data/awcc-led-helper" "${targets[2]}"
+install -m 0644 "$PROJECT_DIR/data/io.github.awcclinux.LedControl.policy" "${targets[3]}"
 trap - ERR
 echo "Backup: $BACKUP_DIR"
 echo "Installed fixed LED trial helper only; no LED write, driver, udev or password-free rule change."

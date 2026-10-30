@@ -32,6 +32,23 @@ class LedControlClientTests(unittest.TestCase):
         })
         self.assertTrue(LedControlClient.parse_result("chassis", 0, power, "").ok)
 
+        all_chassis = json.dumps({
+            "operation": "chassis-apply-frame", "zones": [0, 1, *range(10, 20)],
+            "ack_count": 15, "color_verified": False, "error": "",
+            "transport": "api4-control-session",
+        })
+        self.assertTrue(LedControlClient.parse_result("chassis", 0, all_chassis, "").ok)
+
+        effect = json.dumps({
+            "operation": "chassis-apply-effect", "zone": 0, "effect": "breathing",
+            "ack_count": 5, "color_verified": False, "error": "",
+            "transport": "api4-control-session",
+        })
+        self.assertTrue(LedControlClient.parse_result("chassis", 0, effect, "").ok)
+        wrong_eff = json.loads(effect)
+        wrong_eff["ack_count"] = 4
+        self.assertFalse(LedControlClient.parse_result("chassis", 0, json.dumps(wrong_eff), "").ok)
+
 
 if __name__ == "__main__":
     unittest.main()

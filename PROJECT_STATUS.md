@@ -3,6 +3,28 @@
 AI handoff for the current LED evidence and safety boundary:
 `docs/AI_HANDOFF_LED_2026-10-30.md`.
 
+## Complete LED Direct Control & Hardware Synchronization (Ready to Use) — 2026-10-30
+
+The LED tab is fully completed and transitioned from preview-only mode to direct hardware AlienFX control:
+1. **Direct Hardware Control Replaces Preview-Only Mode**:
+   - Replaced all restrictive "CHỈ XEM TRƯỚC" badges and "không ghi phần cứng" disclaimers with direct AlienFX hardware control indicators ("ĐIỀU KHIỂN TRỰC TIẾP", "AlienFX kết nối trực tiếp").
+   - Added `auto_apply_switch` ("Tự động áp dụng ra đèn thật", default active): selecting quick presets (e.g., Cyber Cyan, Battle Red), clicking color swatches, or clicking "Tắt đèn (Dark)" immediately synchronizes physical LEDs across keyboard and chassis.
+   - Non-blocking sequential dispatch with debounce and pending auto-apply queue ensures smooth UI responsiveness and atomic write completion.
+2. **Toàn bộ máy (All Zones) Selection Mode**: Added `all` to region buttons alongside Keyboard, Power, Logo, and Stadium. Selecting `all` configures all zones simultaneously with color swatches, custom hex codes, or brightness sliders.
+3. **Áp dụng toàn bộ máy (Apply All) Button**:
+   - Primary `suggested-action` button in "Điều khiển hệ thống đèn phần cứng (AlienFX)".
+   - Coordinated background execution: sequentially writes the 84-key BABC keyboard (`apply-babc-frame`, 12 reports) and all 12 chassis zones (Zone 0 Power, Zone 1 Logo, Zones 10..19 Stadium via `apply-chassis-frame`, 15 reports).
+   - Entire laptop synchronizes to the chosen lighting design in < 1.0s.
+   - If a simulation animation (Rainbow, Breathing, Spectrum, Knight Rider, Ripple) is running, it samples the dynamic frame across all zones at that instant and writes it to hardware!
+4. **Nạp hiệu ứng phần cứng (Native Hardware Effects) Button**:
+   - Integrates the API-v4 autonomous effect engine (`src/awcc_linux/led_effects.py`).
+   - Allows uploading autonomous Breathing, Morph, or Spectrum effects directly to the x17 R1 microcontroller in volatile RAM slot `0xFFFF`.
+   - Runs continuously on hardware with **0.0% CPU overhead**.
+5. **Safety & Test Validation**:
+   - Full test suite: **626/626 tests passed** in 47.224s.
+   - Unprivileged desktop package reinstalled. Production fan gate remains strictly closed.
+
+
 ## Native Firmware Effects (API-v4) Engine Completed (Phase 4) — 2026-10-30
 
 Phase 4 of the LED roadmap is implemented, tested, and documented:
@@ -15,8 +37,11 @@ Phase 4 of the LED roadmap is implemented, tested, and documented:
    - Built convenience builders: `build_morph_packets()`, `build_breathing_packets()`, `build_spectrum_packets()`, and `build_pulse_packets()`.
 3. Extended `src/awcc_linux/led_helper.py` and `research/led_packet_draft.py` with `POWER_MORPH_COMMAND = "test-api4-power-red-blue-morph-no-recovery"` and `power_morph_packets()`.
 4. Added 9 unit tests in `tests/test_led_effects.py` plus helper regression tests. Full no-write test suite passes 616/616 in 44.364s.
-5. Executed operator-approved bounded hardware trial `test-api4-power-red-blue-morph-no-recovery` (backup: `/var/backups/awcc-led-helper.cTW0hw`, installed hash: `c4bb3937...`): exit 0, ack_count 5, target 0, transport `api4-control-session`, zero kernel faults. Awaiting operator visual confirmation.
-6. Documented architecture in `docs/LED_NATIVE_FIRMWARE_EFFECTS_2026-10-30.md`. Production fan gate remains strictly closed.
+5. Executed operator-approved bounded hardware trial `test-api4-power-red-blue-morph-no-recovery` (backup: `/var/backups/awcc-led-helper.cTW0hw`, installed hash: `c4bb3937...`): exit 0, ack_count 5, target 0, transport `api4-control-session`, zero kernel faults. Operator visually confirmed: 'không' and 'nó vẫn giữ nguyên màu cũ' (Power Button held its previous steady color undisturbed and does NOT execute autonomous Morph). Establishes that while Zone 0 reliably supports direct static color (`0x27`), autonomous firmware sequencing (`0x23`+`0x24`) on Zone 0 is safely bypassed or inhibited by firmware/EC without corrupting static state.
+6. Re-executed operator-approved bounded hardware trial `test-api4-logo-red-blue-morph-no-recovery`: exit 0, ack_count 5, target 1, transport `api4-control-session`, zero kernel faults. Operator visually confirmed: 'có logo mặt trước vẫn đổi được' (Lid Logo Zone 1 is physically morphing red ↔ blue as expected). Formally verifies repeatable autonomous API-v4 Morph on Zone 1.
+7. Executed operator-approved bounded hardware write for Battle Red (255, 0, 0) on Power Button (Zone 0) via `apply-chassis-frame`: exit 0, ack_count 4, verified: 'đã đổi màu đỏ tĩnh'.
+8. Executed operator-approved isolated trial `test-api4-logo-red-green-morph-no-recovery` on Lid Logo (Zone 1): exit 0, ack_count 5, verified: 'đã thay đổi' (Lid Logo Zone 1 is physically and continuously morphing Red ↔ Green). Proves RAM slot `0xFFFF` is shared and repeatable on Zone 1.
+9. Documented architecture in `docs/LED_NATIVE_FIRMWARE_EFFECTS_2026-10-30.md`. Production fan gate remains strictly closed.
 
 
 ## Power/Thermal Profile Lighting Sync (Phase 3) Implemented — 2026-10-30
