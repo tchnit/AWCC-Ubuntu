@@ -47,10 +47,150 @@ def _protected(path: Path, *, directory=False) -> bool:
     return kind and metadata.st_uid == 0 and not metadata.st_mode & 0o022
 
 
+class KeyboardStreamSession:
+    def __init__(self, helper_path=None):
+        self.helper_path = helper_path or HELPERS["keyboard"][0]
+        self._proc = None
+        self._lock = threading.Lock()
+        self._closed = True
+
+    def is_active(self) -> bool:
+        with self._lock:
+            return self._proc is not None and self._proc.poll() is None and not self._closed
+
+    def start(self) -> bool:
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None:
+                self._closed = False
+                return True
+            try:
+                self._proc = subprocess.Popen(
+                    ["pkexec", str(self.helper_path), "stream-babc-frames"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    bufsize=1,
+                    start_new_session=True,
+                )
+                self._closed = False
+                return True
+            except OSError:
+                self._proc = None
+                self._closed = True
+                return False
+
+    def send_frame(self, colors) -> bool:
+        with self._lock:
+            if self._closed or not self._proc or self._proc.poll() is not None:
+                return False
+            try:
+                payload = json.dumps({"colors": colors}, separators=(",", ":"))
+                self._proc.stdin.write(payload + "\n")
+                self._proc.stdin.flush()
+                return True
+            except (BrokenPipeError, OSError):
+                self._closed = True
+                return False
+
+    def stop(self):
+        with self._lock:
+            if not self._proc:
+                self._closed = True
+                return
+            self._closed = True
+            try:
+                if self._proc.poll() is None:
+                    try:
+                        self._proc.stdin.write("STOP\n")
+                        self._proc.stdin.flush()
+                    except (BrokenPipeError, OSError):
+                        pass
+                    try:
+                        self._proc.communicate(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        self._proc.terminate()
+            except OSError:
+                pass
+            finally:
+                self._proc = None
+
+
+class ChassisStreamSession:
+    def __init__(self, helper_path=None):
+        self.helper_path = helper_path or HELPERS["chassis"][0]
+        self._proc = None
+        self._lock = threading.Lock()
+        self._closed = True
+
+    def is_active(self) -> bool:
+        with self._lock:
+            return self._proc is not None and self._proc.poll() is None and not self._closed
+
+    def start(self) -> bool:
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None:
+                self._closed = False
+                return True
+            try:
+                self._proc = subprocess.Popen(
+                    ["pkexec", str(self.helper_path), "stream-chassis-frames"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    bufsize=1,
+                    start_new_session=True,
+                )
+                self._closed = False
+                return True
+            except OSError:
+                self._proc = None
+                self._closed = True
+                return False
+
+    def send_frame(self, colors) -> bool:
+        with self._lock:
+            if self._closed or not self._proc or self._proc.poll() is not None:
+                return False
+            try:
+                payload = json.dumps({"colors": colors}, separators=(",", ":"))
+                self._proc.stdin.write(payload + "\n")
+                self._proc.stdin.flush()
+                return True
+            except (BrokenPipeError, OSError):
+                self._closed = True
+                return False
+
+    def stop(self):
+        with self._lock:
+            if not self._proc:
+                self._closed = True
+                return
+            self._closed = True
+            try:
+                if self._proc.poll() is None:
+                    try:
+                        self._proc.stdin.write("STOP\n")
+                        self._proc.stdin.flush()
+                    except (BrokenPipeError, OSError):
+                        pass
+                    try:
+                        self._proc.communicate(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        self._proc.terminate()
+            except OSError:
+                pass
+            finally:
+                self._proc = None
+
+
 class LedControlClient:
     def __init__(self):
         self.busy = False
         self.closed = False
+        self.stream_session = KeyboardStreamSession()
+        self.chassis_stream_session = ChassisStreamSession()
 
     def unavailable_reason(self, target):
         try:
@@ -111,11 +251,15 @@ class LedControlClient:
                     or (target == "chassis" and result["zones"] not in
                         ([0], [1], list(range(10, 20)), all_chassis))):
                 raise ValueError("zone mismatch")
-            expected_ack = (12 if target == "keyboard"
-                            else 4 if result["zones"] in ([0], [1])
-                            else 15 if result["zones"] == all_chassis
-                            else 13)
-            if code == 0 and not result["error"] and result["ack_count"] == expected_ack:
+            if target == "keyboard":
+                ack_ok = (result["ack_count"] == 12)
+            elif result["zones"] in ([0], [1]):
+                ack_ok = (result["ack_count"] == 4)
+            elif result["zones"] == all_chassis:
+                ack_ok = (4 <= result["ack_count"] <= 15)
+            else:
+                ack_ok = (4 <= result["ack_count"] <= 13)
+            if code == 0 and not result["error"] and ack_ok:
                 if target == "keyboard":
                     msg = "Đã áp dụng màu sắc lên toàn bộ bàn phím (84 phím)."
                 elif result["zones"] == all_chassis:
@@ -259,5 +403,39 @@ class LedControlClient:
         self.busy = False
         return self._notice(callback, result)
 
+    def start_keyboard_stream(self) -> bool:
+        if self.closed:
+            return False
+        reason = self.unavailable_reason("keyboard")
+        if reason:
+            return False
+        return self.stream_session.start()
+
+    def send_keyboard_stream_frame(self, colors) -> bool:
+        if self.closed or not self.stream_session.is_active():
+            return False
+        return self.stream_session.send_frame(colors)
+
+    def stop_keyboard_stream(self):
+        self.stream_session.stop()
+
+    def start_chassis_stream(self) -> bool:
+        if self.closed:
+            return False
+        reason = self.unavailable_reason("chassis")
+        if reason:
+            return False
+        return self.chassis_stream_session.start()
+
+    def send_chassis_stream_frame(self, colors) -> bool:
+        if self.closed or not self.chassis_stream_session.is_active():
+            return False
+        return self.chassis_stream_session.send_frame(colors)
+
+    def stop_chassis_stream(self):
+        self.chassis_stream_session.stop()
+
     def close(self):
         self.closed = True
+        self.stream_session.stop()
+        self.chassis_stream_session.stop()

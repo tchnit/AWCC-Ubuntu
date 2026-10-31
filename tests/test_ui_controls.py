@@ -813,9 +813,15 @@ class DashboardControlTests(unittest.TestCase):
         self.assertEqual(window.get_width(), 480)
         self.assertLessEqual(self.dashboard.session_panel.get_width(), 480)
         window.set_focus(None)
+        while GLib.MainContext.default().iteration(False):
+            pass
         for widget in [*self.dashboard.fan_sliders.values(), self.dashboard.fan_stop]:
             self.assertTrue(window.child_focus(Gtk.DirectionType.TAB_FORWARD))
-            self.assertIs(window.get_focus(), widget)
+            self.assertIs(
+                window.get_focus(),
+                widget,
+                f"Expected {widget}, got {window.get_focus()} (label={getattr(window.get_focus(), 'get_label', lambda: None)()}, tooltip={getattr(window.get_focus(), 'get_tooltip_text', lambda: None)()})",
+            )
         self.dashboard.fan_stop.emit("clicked")
         client.stop.assert_called_once()
         self.assert_no_hardware_requests()
@@ -1123,6 +1129,8 @@ class DashboardControlTests(unittest.TestCase):
             pass
         self.assertEqual(window.get_width(), 480)
         window.set_focus(None)
+        while GLib.MainContext.default().iteration(False):
+            pass
         for row in (self.dashboard.refresh_row, self.dashboard.color_row,
                     self.dashboard.theme_row, self.dashboard.history_row):
             self.assertTrue(window.child_focus(Gtk.DirectionType.TAB_FORWARD))
@@ -1131,7 +1139,45 @@ class DashboardControlTests(unittest.TestCase):
         self.assertTrue(window.child_focus(Gtk.DirectionType.TAB_FORWARD))
         self.assertTrue(self.dashboard.animation_row.get_focus_child() is not None
                         or window.get_focus() is self.dashboard.animation_row)
+        self.assertTrue(window.child_focus(Gtk.DirectionType.TAB_FORWARD))
+        self.assertTrue(window.get_focus() is self.dashboard.language_row
+                        or self.dashboard.language_row.is_ancestor(window.get_focus()))
+        self.assertLessEqual(self.dashboard.language_row.get_width(), 480)
         self.assert_no_hardware_requests()
+
+    def test_language_switch_updates_all_ui_texts_and_persists(self):
+        self.assertEqual(self.dashboard.language_row.get_selected(), 0)
+        self.assertEqual(self.dashboard.sections.get_page(self.dashboard.section_pages["overview"]).get_title(), "Tổng quan")
+        self.assertEqual(self.dashboard.sections.get_page(self.dashboard.section_pages["settings"]).get_title(), "Cài đặt")
+        self.assertEqual(self.dashboard.language_row.get_title(), "Ngôn ngữ")
+
+        # Switch to English (index 1)
+        self.dashboard.language_row.set_selected(1)
+        self.assertEqual(self.dashboard.settings.language, "en")
+        self.assertEqual(self.dashboard.settings_store.load().language, "en")
+
+        self.assertEqual(self.dashboard.sections.get_page(self.dashboard.section_pages["overview"]).get_title(), "Overview")
+        self.assertEqual(self.dashboard.sections.get_page(self.dashboard.section_pages["settings"]).get_title(), "Settings")
+        self.assertEqual(self.dashboard.language_row.get_title(), "Language")
+        self.assertEqual(self.dashboard.refresh_row.get_title(), "Refresh Interval")
+        self.assertEqual(self.dashboard.color_row.get_title(), "Accent Color")
+        self.assertEqual(self.dashboard.theme_row.get_title(), "Theme")
+        self.assertEqual(self.dashboard.history_row.get_title(), "Chart Duration")
+        self.assertEqual(self.dashboard.animation_row.get_title(), "Fan Ring Animation")
+        self.assertTrue(self.dashboard.power_row.get_title().startswith("Power Profile"))
+        self.assertEqual(self.dashboard.fans_card.title_label.get_text(), "Active Fans")
+        self.assertEqual(self.dashboard.profile_card.title_label.get_text(), "Active Profile")
+
+        # Switch back to Vietnamese (index 0)
+        self.dashboard.language_row.set_selected(0)
+        self.assertEqual(self.dashboard.settings.language, "vi")
+        self.assertEqual(self.dashboard.settings_store.load().language, "vi")
+        self.assertEqual(self.dashboard.sections.get_page(self.dashboard.section_pages["overview"]).get_title(), "Tổng quan")
+        self.assertEqual(self.dashboard.sections.get_page(self.dashboard.section_pages["settings"]).get_title(), "Cài đặt")
+        self.assertEqual(self.dashboard.language_row.get_title(), "Ngôn ngữ")
+        self.assertEqual(self.dashboard.refresh_row.get_title(), "Chu kỳ làm mới")
+        self.assertEqual(self.dashboard.color_row.get_title(), "Màu nhấn")
+        self.assertTrue(self.dashboard.power_row.get_title().startswith("Chế độ nguồn"))
 
     def test_refresh_selection_rolls_back_when_settings_save_fails(self):
         source = self.dashboard.refresh_source_id

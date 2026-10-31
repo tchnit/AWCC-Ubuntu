@@ -70,7 +70,7 @@ class LedPacketDraftTests(unittest.TestCase):
         self.assertTrue(all(len(report) == 34 for report in reports))
         self.assertEqual(reports[0][:7], bytes.fromhex("00 03 21 00 04 ff ff"))
         self.assertEqual(reports[1][:7], bytes.fromhex("00 03 21 00 01 ff ff"))
-        self.assertEqual(reports[2][:7], bytes.fromhex("00 03 23 01 00 00 01"))
+        self.assertEqual(reports[2][:7], bytes.fromhex("00 03 23 01 00 01 00"))
         self.assertEqual(
             reports[3][:19],
             bytes.fromhex("00 03 24 02 07 cf 00 64 ff 00 00 02 07 cf 00 64 00 00 ff"),

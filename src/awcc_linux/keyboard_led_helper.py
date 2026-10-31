@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import signal
 import stat
 import struct
@@ -22,6 +23,7 @@ HIGH_COMMAND = "test-babc-photo-map-96-135-3x15s-cyan-0-135-final"
 UNIQUE_COMMAND = "test-babc-unique-0-135-15s-cyan-final"
 UNIQUE_NO_RECOVERY_COMMAND = "test-babc-unique-0-135-no-recovery"
 APPLY_COMMAND = "apply-babc-frame"
+STREAM_COMMAND = "stream-babc-frames"
 DESCRIPTOR_HASH = "b552e49c3a7ed64aba7c2f1889a2563b17bf80ad270430ad4d5954237c9bb24f"
 REPORT_SIZE = 64
 HIDIOCSFEATURE_64 = 0xC0404806
@@ -98,6 +100,22 @@ def frame_reports(colors, allow_applied=False):
     )
 
 
+def stream_init_reports():
+    return (
+        report(0x94),
+        report(0x80, 0x01, 0xFE, 0x00, 0x00, 0x01, 0x01, 0x01),
+        report(0x94),
+    )
+
+
+def stream_frame_reports(colors, allow_applied=False):
+    return (
+        *color_reports(colors, allow_applied),
+        report(0x8C, 0x13),
+        report(0x8B, 0x01, 0xFF),
+    )
+
+
 def find_device(sys_root=Path("/sys")):
     if ((sys_root / "class/dmi/id/product_name").read_text().strip() != "Alienware x17 R1"
             or (sys_root / "class/dmi/id/bios_version").read_text().strip() != "1.27.0"
@@ -149,6 +167,26 @@ class KeyboardPort:
         for value in frame_reports(colors, allow_applied):
             if time.monotonic() >= deadline:
                 raise RuntimeError("Keyboard LED frame deadline exceeded.")
+            returned = fcntl.ioctl(self.fd, HIDIOCSFEATURE_64, bytearray(value), True)
+            acknowledgements.append(dict(host_feature_bytes=REPORT_SIZE, ioctl_return=returned,
+                                         color_verified=False))
+        return acknowledgements
+
+    def init_stream(self, deadline):
+        acknowledgements = []
+        for value in stream_init_reports():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Keyboard LED stream init deadline exceeded.")
+            returned = fcntl.ioctl(self.fd, HIDIOCSFEATURE_64, bytearray(value), True)
+            acknowledgements.append(dict(host_feature_bytes=REPORT_SIZE, ioctl_return=returned,
+                                         color_verified=False))
+        return acknowledgements
+
+    def set_stream_frame(self, colors, deadline, allow_applied=False):
+        acknowledgements = []
+        for value in stream_frame_reports(colors, allow_applied):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Keyboard LED stream frame deadline exceeded.")
             returned = fcntl.ioctl(self.fd, HIDIOCSFEATURE_64, bytearray(value), True)
             acknowledgements.append(dict(host_feature_bytes=REPORT_SIZE, ioctl_return=returned,
                                          color_verified=False))
@@ -229,6 +267,49 @@ def apply_frame(port, colors, monotonic=time.monotonic):
     return result
 
 
+def stream_frames(port, stream=sys.stdin, monotonic=time.monotonic):
+    result = dict(operation="babc-keyboard-stream-frames", frame_count=0, error="")
+    try:
+        if hasattr(port, "init_stream"):
+            port.init_stream(monotonic() + 5.0)
+
+        while True:
+            line = stream.readline()
+            if not line:
+                break
+            line = line.strip()
+            if not line:
+                continue
+            if line in ("STOP", "QUIT", "EXIT"):
+                break
+            if hasattr(stream, "fileno"):
+                try:
+                    while select.select([stream], [], [], 0.0)[0]:
+                        next_line = stream.readline()
+                        if not next_line:
+                            break
+                        line = next_line.strip()
+                        if line in ("STOP", "QUIT", "EXIT"):
+                            return result
+                except (OSError, ValueError):
+                    pass
+            try:
+                data = json.loads(line)
+                if not isinstance(data, dict) or "colors" not in data:
+                    continue
+                raw_colors = data["colors"]
+                colors = tuple((item[0], tuple(item[1:])) for item in raw_colors
+                               if type(item) is list and len(item) == 4)
+                if len(colors) == len(raw_colors) and len(colors) == len(VERIFIED_IDS):
+                    port.set_stream_frame(colors, monotonic() + 5.0, allow_applied=True)
+                    result["frame_count"] += 1
+            except Exception:
+                pass
+    except (Exception, KeyboardInterrupt) as exc:
+        result["error"] = str(exc) or type(exc).__name__
+    return result
+
+
 def _photo_trial(port, candidate_ids, frames, final_frame, operation,
                  sleep, emit, monotonic):
     result = dict(operation=operation, candidate_ids=list(candidate_ids),
@@ -265,7 +346,7 @@ def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if os.geteuid() != 0 or args not in (
             ["check"], [COMMAND], [HIGH_COMMAND], [UNIQUE_COMMAND],
-            [UNIQUE_NO_RECOVERY_COMMAND], [APPLY_COMMAND]):
+            [UNIQUE_NO_RECOVERY_COMMAND], [APPLY_COMMAND], [STREAM_COMMAND]):
         return 64
     lock = None
     port = None
@@ -282,7 +363,7 @@ def main(argv=None):
                           mapping_verified=False)
         else:
             def interrupted(_number, _frame):
-                if args in ([UNIQUE_NO_RECOVERY_COMMAND], [APPLY_COMMAND]):
+                if args in ([UNIQUE_NO_RECOVERY_COMMAND], [APPLY_COMMAND], [STREAM_COMMAND]):
                     raise RuntimeError("Interrupted; automatic recovery was not requested.")
                 raise RuntimeError("Interrupted; attempting cyan final frame.")
 
@@ -296,6 +377,8 @@ def main(argv=None):
                 signal.signal(number, interrupted)
             if args == [APPLY_COMMAND]:
                 result = apply_frame(port, colors)
+            elif args == [STREAM_COMMAND]:
+                result = stream_frames(port, sys.stdin)
             elif args == [UNIQUE_NO_RECOVERY_COMMAND]:
                 result = unique_color_no_recovery_trial(port, emit=emit)
             elif args == [UNIQUE_COMMAND]:

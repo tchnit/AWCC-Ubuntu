@@ -80,20 +80,27 @@ def encode_action(
 
 
 def build_volatile_session_packets(
-    zone: int,
+    zone: int | Sequence[int],
     actions: Sequence[bytes],
     loop: bool = True,
 ) -> Tuple[bytes, ...]:
-    """Assemble a 5-report volatile API-v4 playback session for the given zone.
+    """Assemble a volatile API-v4 playback session for the given zone(s).
     
     Session structure:
     1. Remove volatile slot 0xFFFF (kind 4)
     2. New volatile slot 0xFFFF (kind 1)
-    3. Select Zone (cmd 0x23)
-    4. Action records (cmd 0x24, 1-3 actions)
+    For each zone:
+      3. Select Zone (cmd 0x23)
+      4. Action records (cmd 0x24, 1-3 actions)
     5. Finish & Play slot 0xFFFF (kind 3)
     """
-    valid_zone = validate_zone(zone)
+    if isinstance(zone, int):
+        zones = (validate_zone(zone),)
+    elif isinstance(zone, (tuple, list)):
+        zones = tuple(validate_zone(z) for z in zone)
+    else:
+        raise ValueError(f"Invalid zone specification {zone!r}; must be int or sequence of ints.")
+
     if not actions or len(actions) > 3:
         raise ValueError("API-v4 action record must contain between 1 and 3 actions per packet.")
     if any(len(act) != 8 for act in actions):
@@ -102,17 +109,102 @@ def build_volatile_session_packets(
     loop_flag = 1 if loop else 0
     all_actions = b"".join(actions)
 
-    return (
+    reports = [
         pad34((0, 3, 0x21, 0, 4, *VOLATILE_SLOT)),
         pad34((0, 3, 0x21, 0, 1, *VOLATILE_SLOT)),
-        pad34((0, 3, 0x23, 1, 0, valid_zone, loop_flag)),
-        pad34((0, 3, 0x24, *all_actions)),
-        pad34((0, 3, 0x21, 0, 3, *VOLATILE_SLOT)),
+    ]
+    for valid_zone in zones:
+        reports.append(pad34((0, 3, 0x23, 1, 0, loop_flag, valid_zone)))
+        reports.append(pad34((0, 3, 0x24, *all_actions)))
+    reports.append(pad34((0, 3, 0x21, 0, 3, *VOLATILE_SLOT)))
+    return tuple(reports)
+
+
+def build_multi_zone_session_packets(
+    zone_actions: Sequence[Tuple[int, Sequence[bytes]]],
+    loop: bool = True,
+) -> Tuple[bytes, ...]:
+    """Assemble a multi-zone volatile API-v4 playback session where each zone has its own actions.
+
+    Session structure:
+    1. Remove volatile slot 0xFFFF (kind 4)
+    2. New volatile slot 0xFFFF (kind 1)
+    For each (zone, actions):
+      3. Select Zone (cmd 0x23)
+      4. Action records (cmd 0x24, 1-3 actions)
+    5. Finish & Play slot 0xFFFF (kind 3)
+    """
+    if not zone_actions:
+        raise ValueError("Multi-zone session requires at least one zone-action pair.")
+
+    loop_flag = 1 if loop else 0
+    reports = [
+        pad34((0, 3, 0x21, 0, 4, *VOLATILE_SLOT)),
+        pad34((0, 3, 0x21, 0, 1, *VOLATILE_SLOT)),
+    ]
+    for zone, actions in zone_actions:
+        valid_zone = validate_zone(zone)
+        if not actions or len(actions) > 3:
+            raise ValueError("API-v4 action record must contain between 1 and 3 actions per packet.")
+        if any(len(act) != 8 for act in actions):
+            raise ValueError("Each action record must be exactly 8 bytes.")
+        reports.append(pad34((0, 3, 0x23, 1, 0, loop_flag, valid_zone)))
+        reports.append(pad34((0, 3, 0x24, *b"".join(actions))))
+    reports.append(pad34((0, 3, 0x21, 0, 3, *VOLATILE_SLOT)))
+    return tuple(reports)
+
+
+def wheel_rgb(pos: int) -> Tuple[int, int, int]:
+    """256-step HSV-style RGB color wheel (Red -> Green -> Blue -> Red)."""
+    p = pos & 255
+    if p < 85:
+        return (255 - p * 3, p * 3, 0)
+    elif p < 170:
+        p -= 85
+        return (0, 255 - p * 3, p * 3)
+    else:
+        p -= 170
+        return (p * 3, 0, 255 - p * 3)
+
+
+def build_rainbow_packets(
+    zone: int | Sequence[int],
+    tempo: int = 100,
+    phase: int = 7,
+) -> Tuple[bytes, ...]:
+    """Autonomous hardware rainbow wave.
+
+    When dispatched to multiple zones (e.g. Stadium 10..19), each zone is given 3 equilateral
+    color waypoints distributed 120° apart around the 256-step wheel, staggered across the
+    segments. The PIC hardware interpolator continuously morphs each segment through the
+    wheel, producing a smooth, perpetual traveling rainbow wave around the chassis at 0% CPU.
+    """
+    if isinstance(zone, (tuple, list)) and len(zone) > 1:
+        actions_per_zone = []
+        n = len(zone)
+        for idx, z in enumerate(zone):
+            pos = (idx * 256 // n) & 255
+            wp0 = wheel_rgb(pos)
+            wp1 = wheel_rgb((pos + 85) & 255)
+            wp2 = wheel_rgb((pos + 170) & 255)
+            actions = (
+                encode_action(Api4EffectType.MORPH, wp0, tempo=tempo, phase=phase),
+                encode_action(Api4EffectType.MORPH, wp1, tempo=tempo, phase=phase),
+                encode_action(Api4EffectType.MORPH, wp2, tempo=tempo, phase=phase),
+            )
+            actions_per_zone.append((z, actions))
+        return build_multi_zone_session_packets(actions_per_zone, loop=True)
+    target_zone = zone[0] if isinstance(zone, (tuple, list)) else zone
+    actions = (
+        encode_action(Api4EffectType.MORPH, (255, 0, 0), tempo=tempo, phase=phase),
+        encode_action(Api4EffectType.MORPH, (0, 255, 0), tempo=tempo, phase=phase),
+        encode_action(Api4EffectType.MORPH, (0, 0, 255), tempo=tempo, phase=phase),
     )
+    return build_volatile_session_packets(target_zone, actions, loop=True)
 
 
 def build_morph_packets(
-    zone: int,
+    zone: int | Sequence[int],
     color_a: Sequence[int],
     color_b: Sequence[int],
     tempo: int = 100,
@@ -127,7 +219,7 @@ def build_morph_packets(
 
 
 def build_breathing_packets(
-    zone: int,
+    zone: int | Sequence[int],
     color: Sequence[int],
     tempo: int = 100,
     phase: int = 7,
@@ -141,7 +233,7 @@ def build_breathing_packets(
 
 
 def build_spectrum_packets(
-    zone: int,
+    zone: int | Sequence[int],
     colors: Sequence[Sequence[int]] = ((255, 0, 0), (0, 255, 0), (0, 0, 255)),
     tempo: int = 100,
     phase: int = 7,
@@ -154,7 +246,7 @@ def build_spectrum_packets(
 
 
 def build_pulse_packets(
-    zone: int,
+    zone: int | Sequence[int],
     color: Sequence[int],
     tempo: int = 100,
     phase: int = 7,

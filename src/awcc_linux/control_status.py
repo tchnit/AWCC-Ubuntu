@@ -22,26 +22,42 @@ def control_status(
     preview: bool = False,
     detail: str = "",
     selected_label: str = "Đang chọn",
+    lang: str = "vi",
 ) -> ControlStatus:
+    is_vi = lang == "vi"
     if busy:
-        return ControlStatus(
-            "busy", "Đang chuyển profile", "Máy có thể khựng khi đổi profile. Đợi xác minh hoặc phục hồi hoàn tất; không gửi thêm lệnh.", False, selected
+        label = "Đang chuyển profile" if is_vi else "Switching profile"
+        busy_detail = (
+            "Máy có thể khựng khi đổi profile. Đợi xác minh hoặc phục hồi hoàn tất; không gửi thêm lệnh."
+            if is_vi
+            else "System may stutter during profile change. Wait for verification or recovery; do not send more commands."
         )
+        return ControlStatus("busy", label, busy_detail, False, selected)
     if selected:
-        return ControlStatus(
-            "selected", selected_label,
-            "Chỉ xem trước; chưa áp dụng tốc độ quạt."
-            if preview else "Bấm lại không gửi lệnh phần cứng.", True, True,
+        selected_detail = (
+            ("Chỉ xem trước; chưa áp dụng tốc độ quạt." if is_vi else "Preview only; fan speed not applied.")
+            if preview
+            else ("Bấm lại không gửi lệnh phần cứng." if is_vi else "Clicking again does not send hardware commands.")
         )
+        return ControlStatus("selected", selected_label, selected_detail, True, True)
     if block_reason:
-        return ControlStatus("blocked", "Bị khóa", block_reason, False)
+        blocked_label = "Bị khóa" if is_vi else "Blocked"
+        return ControlStatus("blocked", blocked_label, block_reason, False)
     if not available:
-        return ControlStatus(
-            "unavailable", "Chưa sẵn sàng",
-            detail or "Không có power-profiles-daemon hoặc privileged helper hợp lệ.", False,
+        unavail_label = "Chưa sẵn sàng" if is_vi else "Unavailable"
+        default_detail = (
+            "Không có power-profiles-daemon hoặc privileged helper hợp lệ."
+            if is_vi
+            else "No valid power-profiles-daemon or privileged helper."
         )
+        return ControlStatus("unavailable", unavail_label, detail or default_detail, False)
     if preview:
-        return ControlStatus(
-            "preview", "Chỉ xem trước", "Chọn cấu hình; không thay đổi tốc độ quạt.", True
+        preview_label = "Chỉ xem trước" if is_vi else "Preview"
+        preview_detail = (
+            "Chọn cấu hình; không thay đổi tốc độ quạt."
+            if is_vi
+            else "Select configuration; fan speed will not change."
         )
-    return ControlStatus("ready", "Có thể chọn", detail, True)
+        return ControlStatus("preview", preview_label, preview_detail, True)
+    ready_label = "Có thể chọn" if is_vi else "Available"
+    return ControlStatus("ready", ready_label, detail, True)

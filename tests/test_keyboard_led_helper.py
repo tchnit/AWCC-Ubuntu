@@ -93,6 +93,32 @@ class KeyboardLedHelperTests(unittest.TestCase):
         self.assertEqual(result["ack_count"], 12)
         self.assertFalse(result["color_verified"])
 
+    def test_stream_frames_processes_lines_and_stops_cleanly(self):
+        port = Mock()
+        port.init_stream.return_value = [{}] * 3
+        port.set_stream_frame.return_value = [{}] * 8
+        colors_payload = [[index, 10, 20, 30] for index in helper.VERIFIED_IDS]
+        valid_line = json.dumps({"colors": colors_payload})
+        stream_input = io.StringIO(f"{valid_line}\n\ninvalid_json\n{valid_line}\nSTOP\n{valid_line}\n")
+        result = helper.stream_frames(port, stream_input, monotonic=Mock(return_value=5))
+        self.assertEqual(result["frame_count"], 2)
+        port.init_stream.assert_called_once()
+        self.assertEqual(port.set_stream_frame.call_count, 2)
+        self.assertEqual(result["error"], "")
+
+        # Verify stream report counts: init (3 reports), frame (8 reports)
+        init_reports = helper.stream_init_reports()
+        self.assertEqual(len(init_reports), 3)
+        self.assertEqual(init_reports[0][1], 0x94)
+        self.assertEqual(init_reports[1][1:4], bytes((0x80, 0x01, 0xFE)))
+        self.assertEqual(init_reports[2][1], 0x94)
+
+        colors_tuple = tuple((idx, (0, 255, 255)) for idx in helper.VERIFIED_IDS)
+        stream_reports = helper.stream_frame_reports(colors_tuple, allow_applied=True)
+        self.assertEqual(len(stream_reports), 8)
+        self.assertEqual(stream_reports[-2][:3], bytes((0xCC, 0x8C, 0x13)))
+        self.assertEqual(stream_reports[-1][:4], bytes((0xCC, 0x8B, 0x01, 0xFF)))
+
     def test_trial_holds_three_frames_then_always_finishes_cyan(self):
         port, sleep = Mock(), Mock()
         port.set_frame.return_value = [{}] * 13

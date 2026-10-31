@@ -9,6 +9,8 @@ from awcc_linux.led_effects import (
     validate_rgb,
     encode_action,
     build_volatile_session_packets,
+    build_multi_zone_session_packets,
+    build_rainbow_packets,
     build_morph_packets,
     build_breathing_packets,
     build_spectrum_packets,
@@ -96,18 +98,21 @@ class LedEffectsTests(unittest.TestCase):
         # Zone 0 (Power Button)
         pwr_reports = build_morph_packets(0, (255, 0, 0), (0, 255, 255), tempo=90)
         self.assertEqual(len(pwr_reports), 5)
-        self.assertEqual(pwr_reports[2][5], 0)  # Zone 0
+        self.assertEqual(pwr_reports[2][5], 1)  # loop_flag = 1
+        self.assertEqual(pwr_reports[2][6], 0)  # Zone 0
         self.assertEqual(pwr_reports[3][3:11], encode_action(Api4EffectType.MORPH, (255, 0, 0), tempo=90))
 
         # Zone 1 (Logo)
         logo_reports = build_morph_packets(1, (255, 0, 0), (0, 0, 255), tempo=100)
         self.assertEqual(len(logo_reports), 5)
-        self.assertEqual(logo_reports[2][5], 1)  # Zone 1
+        self.assertEqual(logo_reports[2][5], 1)  # loop_flag = 1
+        self.assertEqual(logo_reports[2][6], 1)  # Zone 1
 
     def test_build_breathing_packets(self):
         reports = build_breathing_packets(10, (128, 0, 128))  # Stadium zone 10
         self.assertEqual(len(reports), 5)
-        self.assertEqual(reports[2][5], 10)  # Zone 10
+        self.assertEqual(reports[2][5], 1)   # loop_flag = 1
+        self.assertEqual(reports[2][6], 10)  # Zone 10
         self.assertEqual(reports[3][3:11], encode_action(Api4EffectType.BREATHE, (128, 0, 128)))
         self.assertEqual(reports[3][11:19], encode_action(Api4EffectType.BREATHE, (0, 0, 0)))
 
@@ -122,6 +127,49 @@ class LedEffectsTests(unittest.TestCase):
         reports = build_pulse_packets(1, (0, 255, 0), tempo=60)
         self.assertEqual(len(reports), 5)
         self.assertEqual(reports[3][3:11], encode_action(Api4EffectType.PULSE, (0, 255, 0), tempo=60))
+
+    def test_build_rainbow_packets_single_zone(self):
+        reports = build_rainbow_packets(1, tempo=90)
+        self.assertEqual(len(reports), 5)
+        self.assertEqual(reports[2][5], 1)  # loop_flag = 1
+        self.assertEqual(reports[2][6], 1)  # Zone 1
+        self.assertEqual(reports[3][3:11], encode_action(Api4EffectType.MORPH, (255, 0, 0), tempo=90))
+        self.assertEqual(len(reports[3][3:27]), 24)  # 3 actions = 24 bytes
+
+    def test_build_rainbow_packets_multi_zone_stadium_staggered(self):
+        stadium_zones = tuple(range(10, 20))
+        reports = build_rainbow_packets(stadium_zones, tempo=100)
+        # 2 header reports (remove + new) + 10 * 2 reports (zone select + action) + 1 play report = 23 reports
+        self.assertEqual(len(reports), 23)
+        self.assertEqual(reports[0][:7], bytes((0, 3, 0x21, 0, 4, 0xFF, 0xFF)))  # remove
+        self.assertEqual(reports[1][:7], bytes((0, 3, 0x21, 0, 1, 0xFF, 0xFF)))  # new
+        self.assertEqual(reports[-1][:7], bytes((0, 3, 0x21, 0, 3, 0xFF, 0xFF)))  # play
+
+        # Check each zone has 3 waypoints and unique initial color from the wheel
+        initial_colors = []
+        for i, z in enumerate(stadium_zones):
+            z_select = reports[2 + i * 2]
+            z_action = reports[2 + i * 2 + 1]
+            self.assertEqual(z_select[:7], bytes((0, 3, 0x23, 1, 0, 1, z)))
+            self.assertEqual(z_action[5], 0xCF)  # Morph opcode
+            self.assertEqual(len(z_action[3:27]), 24)  # 3 actions per zone = 24 bytes
+            rgb = (z_action[8], z_action[9], z_action[10])
+            initial_colors.append(rgb)
+
+        # All 10 segments have different colors around the rainbow wheel
+        self.assertEqual(len(set(initial_colors)), 10)
+
+    def test_build_volatile_session_packets_multi_zone_uniform(self):
+        stadium_zones = tuple(range(10, 20))
+        reports = build_breathing_packets(stadium_zones, (0, 255, 255), tempo=80)
+        self.assertEqual(len(reports), 23)
+        for i, z in enumerate(stadium_zones):
+            z_select = reports[2 + i * 2]
+            z_action = reports[2 + i * 2 + 1]
+            self.assertEqual(z_select[5], 1)  # loop_flag = 1
+            self.assertEqual(z_select[6], z)  # zone = z
+            self.assertEqual(z_action[5], 0xDC)  # Breathe opcode
+
 
 
 if __name__ == "__main__":

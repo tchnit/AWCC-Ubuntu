@@ -18,6 +18,7 @@ from .led_effects import (
     build_breathing_packets,
     build_morph_packets,
     build_pulse_packets,
+    build_rainbow_packets,
     build_spectrum_packets,
 )
 
@@ -34,6 +35,7 @@ LOGO_RED_GREEN_MORPH_COMMAND = "test-api4-logo-red-green-morph-no-recovery"
 POWER_RED_GREEN_MORPH_COMMAND = "test-api4-power-red-green-morph-no-recovery"
 APPLY_COMMAND = "apply-chassis-frame"
 EFFECT_COMMAND = "apply-chassis-effect"
+STREAM_COMMAND = "stream-chassis-frames"
 CYAN = (32, 96, 128)
 VIOLET = (96, 64, 128)
 RED = (128, 0, 0)
@@ -57,12 +59,22 @@ def packet(rgb, zone=1):
 
 
 def applied_packet(rgb, zone):
-    if type(zone) is not int or zone not in (0, 1, *range(10, 20)):
+    if isinstance(zone, int):
+        zones = (zone,)
+    elif isinstance(zone, (tuple, list)):
+        zones = tuple(zone)
+    else:
         raise ValueError("Only verified chassis zones are allowed.")
+    if not zones or any(type(z) is not int or z not in (0, 1, *range(10, 20)) for z in zones):
+        raise ValueError("Only verified chassis zones are allowed.")
+    if len(zones) > 26:
+        raise ValueError("Too many zones for a single packet.")
     if (type(rgb) is not tuple or len(rgb) != 3
             or any(type(value) is not int or not 0 <= value <= 255 for value in rgb)):
         raise ValueError("Invalid chassis RGB value.")
-    return bytes((0, 3, 0x27, *rgb, 0, 1, zone)) + bytes(25)
+    count = len(zones)
+    header = bytes((0, 3, 0x27, *rgb, (count >> 8) & 0xFF, count & 0xFF, *zones))
+    return header + bytes(34 - len(header))
 
 
 def control_packet(kind):
@@ -85,7 +97,7 @@ def logo_morph_packets(zone=1, color_a=(255, 0, 0), color_b=(0, 0, 255)):
     return (
         control_packet(4),
         control_packet(1),
-        padded((0, 3, 0x23, 1, 0, zone, 1)),
+        padded((0, 3, 0x23, 1, 0, 1, zone)),
         padded((0, 3, 0x24, *actions)),
         control_packet(3),
     )
@@ -189,12 +201,15 @@ class ChassisPort:
     def set_color_control_output(self, rgb):
         return self.send_control_output(packet(rgb))
 
-    def send_control_output(self, report):
+    def send_control_output(self, report, timeout=0.0):
         value = bytearray(report)
         # HIDIOCSOUTPUT(34): SET_REPORT OUTPUT over USB control endpoint.
         sent = fcntl.ioctl(self.fd, 0xC022480B, value, True)
         response = b""
-        if select.select([self.fd], [], [], .2)[0]:
+        if timeout > 0:
+            if select.select([self.fd], [], [], timeout)[0]:
+                response = os.read(self.fd, 64)
+        elif select.select([self.fd], [], [], 0.0)[0]:
             response = os.read(self.fd, 64)
         return dict(host_output_bytes=34, ioctl_return=sent,
                     input_report_hex=response.hex(), color_verified=False)
@@ -224,8 +239,30 @@ class ChassisPort:
         return acknowledgements
 
     def set_applied_colors(self, colors, deadline):
+        color_groups = {}
+        for zone, rgb in colors:
+            color_groups.setdefault(rgb, []).append(zone)
+
         reports = [control_packet(4), control_packet(1)]
-        reports.extend(applied_packet(rgb, zone) for zone, rgb in colors)
+        for rgb, zones in color_groups.items():
+            reports.append(applied_packet(rgb, tuple(zones) if len(zones) > 1 else zones[0]))
+        reports.append(control_packet(3))
+        acknowledgements = []
+        for report in reports:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("LED session deadline exceeded.")
+            acknowledgements.append(self.send_control_output(report))
+        return acknowledgements
+
+    def set_stream_frame(self, colors, deadline):
+        """Streaming frame setter: updates color registers and latches atomically without clearing."""
+        color_groups = {}
+        for zone, rgb in colors:
+            color_groups.setdefault(rgb, []).append(zone)
+
+        reports = []
+        for rgb, zones in color_groups.items():
+            reports.append(applied_packet(rgb, tuple(zones) if len(zones) > 1 else zones[0]))
         reports.append(control_packet(3))
         acknowledgements = []
         for report in reports:
@@ -516,11 +553,21 @@ def _read_applied_effect(stream):
     if not isinstance(data, dict) or not set(data).issubset(allowed_keys) or "effect" not in data or "zone" not in data:
         raise ValueError("Invalid LED effect payload schema.")
     effect = data["effect"]
-    if effect not in ("morph", "breathing", "spectrum", "pulse"):
+    if effect not in ("morph", "breathing", "spectrum", "pulse", "rainbow"):
         raise ValueError("Unsupported chassis effect type.")
     zone = data["zone"]
-    if type(zone) is not int or zone not in (0, 1):
-        raise ValueError("Only verified power (0) and logo (1) zones are allowed for hardware effects.")
+    stadium_tuple = tuple(range(10, 20))
+    if zone == "stadium" or zone == -1:
+        valid_zone = stadium_tuple
+    elif isinstance(zone, (tuple, list)):
+        t_zone = tuple(zone)
+        if t_zone != stadium_tuple and any(type(z) is not int or z not in (0, 1, *range(10, 20)) for z in t_zone):
+            raise ValueError("Only verified power (0), logo (1), or stadium (10..19, 'stadium') zones are allowed for hardware effects.")
+        valid_zone = t_zone
+    elif type(zone) is int and zone in (0, 1, *range(10, 20)):
+        valid_zone = zone
+    else:
+        raise ValueError("Only verified power (0), logo (1), or stadium (10..19, 'stadium') zones are allowed for hardware effects.")
     color = data.get("color", [255, 255, 255])
     if (type(color) not in (list, tuple) or len(color) != 3
             or any(type(c) is not int or not 0 <= c <= 255 for c in color)):
@@ -532,7 +579,7 @@ def _read_applied_effect(stream):
     tempo = data.get("tempo", 100)
     if type(tempo) is not int or not 1 <= tempo <= 255:
         raise ValueError("Invalid effect tempo.")
-    return dict(effect=effect, zone=zone, color=tuple(color), color_b=tuple(color_b), tempo=tempo)
+    return dict(effect=effect, zone=valid_zone, color=tuple(color), color_b=tuple(color_b), tempo=tempo)
 
 
 def apply_effect(port, effect_params, monotonic=time.monotonic):
@@ -554,6 +601,8 @@ def apply_effect(port, effect_params, monotonic=time.monotonic):
             packets = build_spectrum_packets(z, tempo=t)
         elif eff == "pulse":
             packets = build_pulse_packets(z, c, tempo=t)
+        elif eff == "rainbow":
+            packets = build_rainbow_packets(z, tempo=t)
         else:
             raise ValueError(f"Unknown effect: {eff}")
         result["ack_count"] = len(port.set_effect_packets(packets, monotonic() + 5))
@@ -570,6 +619,49 @@ def apply_frame(port, colors, monotonic=time.monotonic):
         if status["status_code"] == 34:
             raise RuntimeError("Controller reports API v4 busy status 34.")
         result["ack_count"] = len(port.set_applied_colors(colors, monotonic() + 5))
+    except (Exception, KeyboardInterrupt) as exc:
+        result["error"] = str(exc) or type(exc).__name__
+    return result
+
+
+def stream_frames(port, stream=sys.stdin, monotonic=time.monotonic):
+    result = dict(operation="chassis-stream-frames", frame_count=0, error="")
+    try:
+        while True:
+            line = stream.readline()
+            if not line:
+                break
+            line = line.strip()
+            if not line:
+                continue
+            if line in ("STOP", "QUIT", "EXIT"):
+                break
+            if hasattr(stream, "fileno"):
+                try:
+                    while select.select([stream], [], [], 0.0)[0]:
+                        next_line = stream.readline()
+                        if not next_line:
+                            break
+                        line = next_line.strip()
+                        if line in ("STOP", "QUIT", "EXIT"):
+                            return result
+                except (OSError, ValueError):
+                    pass
+            try:
+                data = json.loads(line)
+                if not isinstance(data, dict) or "colors" not in data:
+                    continue
+                raw_colors = data["colors"]
+                colors = tuple((item[0], tuple(item[1:])) for item in raw_colors
+                               if type(item) is list and len(item) == 4)
+                if len(colors) == len(raw_colors) and all(zone in (0, 1, *range(10, 20)) for zone, _ in colors):
+                    if hasattr(port, "set_stream_frame"):
+                        port.set_stream_frame(colors, monotonic() + 5.0)
+                    else:
+                        port.set_applied_colors(colors, monotonic() + 5.0)
+                    result["frame_count"] += 1
+            except Exception:
+                pass
     except (Exception, KeyboardInterrupt) as exc:
         result["error"] = str(exc) or type(exc).__name__
     return result
@@ -639,7 +731,7 @@ def main(argv=None):
                                          [LOGO_MORPH_COMMAND], [POWER_MORPH_COMMAND],
                                          [LOGO_RED_GREEN_MORPH_COMMAND],
                                          [POWER_RED_GREEN_MORPH_COMMAND], [APPLY_COMMAND],
-                                         [EFFECT_COMMAND]):
+                                         [EFFECT_COMMAND], [STREAM_COMMAND]):
         return 64
     lock = None
     port = None
@@ -658,7 +750,7 @@ def main(argv=None):
             def interrupted(_number, _frame):
                 if args in ([APPLY_COMMAND], [EFFECT_COMMAND], [LOGO_MORPH_COMMAND],
                             [POWER_MORPH_COMMAND], [LOGO_RED_GREEN_MORPH_COMMAND],
-                            [POWER_RED_GREEN_MORPH_COMMAND]):
+                            [POWER_RED_GREEN_MORPH_COMMAND], [STREAM_COMMAND]):
                     raise RuntimeError("Interrupted; automatic recovery was not requested.")
                 raise RuntimeError("Interrupted; attempting violet fallback.")
             def emit(event):
@@ -686,6 +778,9 @@ def main(argv=None):
                 result["transport"] = "api4-control-session"
             elif args == [EFFECT_COMMAND]:
                 result = apply_effect(port, effect_params)
+                result["transport"] = "api4-control-session"
+            elif args == [STREAM_COMMAND]:
+                result = stream_frames(port, sys.stdin)
                 result["transport"] = "api4-control-session"
             elif args == [STADIUM_PALETTE_COMMAND]:
                 result = api4_stadium_palette_trial(port, emit=emit)

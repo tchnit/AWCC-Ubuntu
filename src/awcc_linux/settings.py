@@ -8,6 +8,7 @@ from pathlib import Path
 from .presets import PRESETS_BY_KEY
 
 
+LANGUAGE_OPTIONS = (("vi", "Tiếng Việt"), ("en", "English"))
 REFRESH_OPTIONS = (.25, .5, 1, 2, 5)
 HISTORY_OPTIONS = (15, 30, 60, 120, 300)
 THEME_OPTIONS = (("system", "Theo hệ thống"), ("light", "Sáng"), ("dark", "Tối"))
@@ -29,6 +30,7 @@ class AppSettings:
     animate_fans: bool = True
     history_seconds: int = 60
     sync_profile_lighting: bool = False
+    language: str = "vi"
 
     def normalized(self) -> AppSettings:
         preset = (
@@ -42,7 +44,12 @@ class AppSettings:
         animate = self.animate_fans if type(self.animate_fans) is bool else True
         history = self.history_seconds if type(self.history_seconds) is int and self.history_seconds in HISTORY_OPTIONS else 60
         sync_lighting = self.sync_profile_lighting if type(self.sync_profile_lighting) is bool else False
-        return AppSettings(preset, refresh, accent, theme, animate, history, sync_lighting)
+        language = (
+            self.language
+            if isinstance(self.language, str) and self.language in tuple(item[0] for item in LANGUAGE_OPTIONS)
+            else "vi"
+        )
+        return AppSettings(preset, refresh, accent, theme, animate, history, sync_lighting, language)
 
 
 def default_settings_path() -> Path:

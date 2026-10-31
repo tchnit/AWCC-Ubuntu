@@ -172,6 +172,10 @@ class LedPageTests(unittest.TestCase):
         self.assertEqual(self.page.power_preview.get_paintable().get_width(), 22)
         self.assertEqual(self.page.power_preview.get_paintable().get_height(), 22)
         self.assertFalse(self.page.power_preview.get_can_target())
+        lid_panel = self.page.rear_preview.get_first_child()
+        self.assertEqual(lid_panel.get_size_request(), (720, 150))
+        self.assertEqual(self.page.stadium_grid.get_size_request(), (720, 46))
+        self.assertEqual(self.page.stadium_grid.get_column_spacing(), 0)
         self.page.region_buttons["stadium"].set_active(True)
         self.assertEqual(self.page.selected, {f"stadium-{zone}" for zone in range(10, 20)})
         self.assertEqual([item[0] for item in STADIUM_LAYOUT], list(range(10, 20)))
@@ -581,6 +585,45 @@ class LedPageTests(unittest.TestCase):
 
         page.close()
 
+    def test_stadium_hardware_effect_dispatch_and_sync(self):
+        class FakeClient:
+            def __init__(self):
+                self.busy = False
+                self.closed = False
+                self.calls = []
+
+            def unavailable_reason(self, _target):
+                return None
+
+            def request_effect(self, zone, eff, c, cb, tempo, callback):
+                self.calls.append(("request_effect", zone, eff, c, cb, tempo))
+                return True
+
+            def close(self):
+                self.closed = True
+
+        client = FakeClient()
+        page = LedPage(self.store, client)
+
+        # Switching to Stadium region automatically sets hardware zone to Stadium (2)
+        page.region_buttons["stadium"].set_active(True)
+        self.assertEqual(page.hw_zone_combo.get_selected(), 2)
+        self.assertEqual(page.effect_button.get_label(), "Nạp vào Stadium")
+
+        # Select Rainbow Wave (index 4) and tempo fast (60ms)
+        page.hw_effect_combo.set_selected(4)  # Rainbow
+        page.hw_tempo_combo.set_selected(1)   # Nhanh (60ms)
+
+        page.effect_button.emit("clicked")
+        self.assertEqual(len(client.calls), 1)
+        action, zone, eff, color, color_b, tempo = client.calls[0]
+        self.assertEqual(action, "request_effect")
+        self.assertEqual(zone, "stadium")
+        self.assertEqual(eff, "rainbow")
+        self.assertEqual(tempo, 60)
+
+        page.close()
+
     def test_software_effects_sync_button_dispatches_all_hardware(self):
         class FakeClient:
             def __init__(self):
@@ -607,3 +650,17 @@ class LedPageTests(unittest.TestCase):
         self.assertEqual(client.calls[0][0], "request_all")
 
         page.close()
+
+    def test_stadium_arc_hitbox_filter_and_precise_geometry(self):
+        btn12 = self.page.zone_buttons["stadium-12"]
+        btn17 = self.page.zone_buttons["stadium-17"]
+
+        self.assertEqual(btn12.get_size_request(), (61, 46))
+        self.assertEqual(btn17.get_size_request(), (61, 46))
+
+        # Check named capture click controllers are attached
+        ctrls12 = [btn12.observe_controllers().get_item(i) for i in range(btn12.observe_controllers().get_n_items())]
+        self.assertTrue(any(c.get_name() == "stadium_arc_hitbox" for c in ctrls12))
+
+        ctrls17 = [btn17.observe_controllers().get_item(i) for i in range(btn17.observe_controllers().get_n_items())]
+        self.assertTrue(any(c.get_name() == "stadium_arc_hitbox" for c in ctrls17))

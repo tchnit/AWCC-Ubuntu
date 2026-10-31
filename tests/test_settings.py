@@ -56,6 +56,20 @@ class SettingsStoreTests(unittest.TestCase):
             self.assertEqual(self.store.load(), expected)
             self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
+    def test_language_round_trip(self):
+        for lang in ("vi", "en"):
+            expected = AppSettings(language=lang)
+            self.store.save(expected)
+            self.assertEqual(self.store.load(), expected)
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_invalid_language_falls_back_to_vi(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(json.dumps({"language": "fr"}))
+        self.assertEqual(self.store.load(), AppSettings(language="vi"))
+        self.path.write_text(json.dumps({"language": 123}))
+        self.assertEqual(self.store.load(), AppSettings(language="vi"))
+
     def test_invalid_preference_types_fall_back_without_losing_valid_fields(self):
         self.path.parent.mkdir(parents=True)
         self.path.write_text(json.dumps({"preferred_preset": [], "refresh_seconds": True,

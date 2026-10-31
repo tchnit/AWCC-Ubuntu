@@ -12,6 +12,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk
 
+from .i18n import t, t_message
 from .led_control import LedControlClient
 from .led_draft import LedDraftStore
 
@@ -23,6 +24,21 @@ DYNAMIC_EFFECTS = (
     "Đảo sắc quang phổ (Spectrum Cycle)",
     "Mắt thần quét ngang (Knight Rider)",
     "Sóng lan tỏa (Radial Ripple)",
+    "Đèn rượt đuổi (Theater Chase)",
+    "Mưa rơi (Raindrops)",
+    "Đốm lửa (Fire Flame)",
+)
+
+DYNAMIC_EFFECTS_EN = (
+    "Static",
+    "Rainbow Wave",
+    "Breathing",
+    "Spectrum Cycle",
+    "Knight Rider",
+    "Radial Ripple",
+    "Theater Chase",
+    "Raindrops",
+    "Fire Flame",
 )
 
 EFFECT_DIRECTIONS = (
@@ -32,17 +48,41 @@ EFFECT_DIRECTIONS = (
     "Ngược chiều kim đồng hồ (Counter-Clockwise)",
 )
 
+EFFECT_DIRECTIONS_EN = (
+    "Left to Right",
+    "Right to Left",
+    "Clockwise",
+    "Counter-Clockwise",
+)
+
 HARDWARE_EFFECT_MODES = (
     ("Nhịp thở (Breathing - Đơn sắc)", "breathing"),
     ("Đảo sắc 2 màu (Morph - Chuyển dần A sang B)", "morph"),
     ("Vòng lặp quang phổ (Spectrum Cycle - Toàn dải màu)", "spectrum"),
     ("Xung nhịp (Pulse - Nhấp nháy năng động)", "pulse"),
+    ("Sóng cầu vồng vi điều khiển (Rainbow Wave)", "rainbow"),
 )
 HARDWARE_EFFECT_NAMES = tuple(name for name, _ in HARDWARE_EFFECT_MODES)
+
+HARDWARE_EFFECT_MODES_EN = (
+    ("Breathing (Single Color)", "breathing"),
+    ("Color Morph (A to B)", "morph"),
+    ("Spectrum Cycle (Full Spectrum)", "spectrum"),
+    ("Pulse (Dynamic Flash)", "pulse"),
+    ("Rainbow Wave (Hardware)", "rainbow"),
+)
+HARDWARE_EFFECT_NAMES_EN = tuple(name for name, _ in HARDWARE_EFFECT_MODES_EN)
 
 HARDWARE_ZONES = (
     ("Logo Alien (Mặt sau laptop - Zone 1)", 1),
     ("Nút nguồn Alien (Mặt trước - Zone 0)", 0),
+    ("Dải đèn viền Stadium (Mặt sau - Toàn bộ 10 LED)", "stadium"),
+)
+
+HARDWARE_ZONES_EN = (
+    ("Alien Logo (Rear Lid - Zone 1)", 1),
+    ("Power Button (Front Deck - Zone 0)", 0),
+    ("Stadium Ring (Rear - 10 LEDs)", "stadium"),
 )
 
 HARDWARE_TEMPOS = (
@@ -51,10 +91,29 @@ HARDWARE_TEMPOS = (
     ("Chậm (150ms)", 150),
 )
 
+HARDWARE_TEMPOS_EN = (
+    ("Standard (100ms)", 100),
+    ("Fast (60ms)", 60),
+    ("Slow (150ms)", 150),
+)
+
 
 def hsv_to_hex(h: float, s: float, v: float) -> str:
     r, g, b = colorsys.hsv_to_rgb(h % 1.0, s, v)
     return f"#{round(r * 255):02X}{round(g * 255):02X}{round(b * 255):02X}"
+
+
+def lfx_wheel(pos: int) -> tuple[int, int, int]:
+    """LightFX 256-step RGB color wheel from AlienFX SDK. Returns (r, g, b) in 0..255."""
+    pos = int(pos) & 255
+    if pos < 85:
+        return (pos * 3, 255 - pos * 3, 0)
+    elif pos < 170:
+        p = pos - 85
+        return (255 - p * 3, 0, p * 3)
+    else:
+        p = pos - 170
+        return (0, p * 3, 255 - p * 3)
 
 
 SWATCH_COLORS = ("#8D8BFF", "#62A0EA", "#57E389", "#FFAD66", "#FF647C", "#FFFFFF", "#00E5D0", "#000000")
@@ -66,13 +125,15 @@ STATIC_BASE_RULES = (
     ".led-rear-preview {padding: 8px;}",
     ".led-rear-lid-panel {background: linear-gradient(180deg, #f2f4f7 0%, #e2e5e9 60%, #d6dade 100%); border: 1px solid rgba(0, 0, 0, 0.16); border-bottom: 2px solid rgba(0, 0, 0, 0.28); border-radius: 14px 14px 0 0; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);}",
     ".led-rear-deck {background: #0c0e14; border-radius: 23px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.08); box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);}",
-    ".led-stadium-segment {font-size: 0; border: none; min-width: 0; min-height: 0; padding: 0; border-radius: 2px; background: rgba(255, 255, 255, 0.12); transition: all 120ms ease;}",
+    ".led-stadium-segment {font-size: 0; border: none; min-width: 0; min-height: 0; padding: 0; border-radius: 0; margin: 0; background: rgba(255, 255, 255, 0.12); transition: all 120ms ease;}",
     ".led-stadium-segment:hover {background: rgba(255, 255, 255, 0.35);}",
-    ".led-stadium-segment:checked {outline: 2px solid @accent_color; outline-offset: 1px;}",
-    ".led-stadium-17 {border-radius: 23px 0 0 23px; min-width: 61px; background: transparent; border-left: 7px solid rgba(255, 255, 255, 0.14); border-top: 7px solid rgba(255, 255, 255, 0.14); border-bottom: 7px solid rgba(255, 255, 255, 0.14); border-right: none;}",
-    ".led-stadium-17:hover {border-left-color: rgba(255, 255, 255, 0.4); border-top-color: rgba(255, 255, 255, 0.4); border-bottom-color: rgba(255, 255, 255, 0.4);}",
-    ".led-stadium-12 {border-radius: 0 23px 23px 0; min-width: 61px; background: transparent; border-right: 7px solid rgba(255, 255, 255, 0.14); border-top: 7px solid rgba(255, 255, 255, 0.14); border-bottom: 7px solid rgba(255, 255, 255, 0.14); border-left: none;}",
-    ".led-stadium-12:hover {border-right-color: rgba(255, 255, 255, 0.4); border-top-color: rgba(255, 255, 255, 0.4); border-bottom-color: rgba(255, 255, 255, 0.4);}",
+    ".led-stadium-segment:checked {outline: none; border-top: 1.5px solid @accent_color; border-bottom: 1.5px solid @accent_color;}",
+    ".led-stadium-17 {border-radius: 23px 0 0 23px; min-width: 61px; background: transparent; border-left: 7px solid rgba(255, 255, 255, 0.14); border-top: 7px solid rgba(255, 255, 255, 0.14); border-bottom: 7px solid rgba(255, 255, 255, 0.14); border-right: none; outline: none; box-shadow: none;}",
+    ".led-stadium-17:hover {background: transparent; border-left-color: rgba(255, 255, 255, 0.5); border-top-color: rgba(255, 255, 255, 0.5); border-bottom-color: rgba(255, 255, 255, 0.5);}",
+    ".led-stadium-17:checked {outline: none; background: transparent; border-left: 7px solid @accent_color; border-top: 7px solid @accent_color; border-bottom: 7px solid @accent_color; border-right: none; box-shadow: none;}",
+    ".led-stadium-12 {border-radius: 0 23px 23px 0; min-width: 61px; background: transparent; border-right: 7px solid rgba(255, 255, 255, 0.14); border-top: 7px solid rgba(255, 255, 255, 0.14); border-bottom: 7px solid rgba(255, 255, 255, 0.14); border-left: none; outline: none; box-shadow: none;}",
+    ".led-stadium-12:hover {background: transparent; border-right-color: rgba(255, 255, 255, 0.5); border-top-color: rgba(255, 255, 255, 0.5); border-bottom-color: rgba(255, 255, 255, 0.5);}",
+    ".led-stadium-12:checked {outline: none; background: transparent; border-right: 7px solid @accent_color; border-top: 7px solid @accent_color; border-bottom: 7px solid @accent_color; border-left: none; box-shadow: none;}",
     ".led-lid {border-radius: 999px; min-width: 54px; min-height: 54px; padding: 2px; border: 1px solid transparent; background: transparent;}",
     ".led-chassis-deck {background: #0c0e14; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 12px; box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.7);}",
     ".led-touchpad {background: linear-gradient(180deg, #181b24 0%, #0e1017 100%); border: 1.5px solid rgba(255, 255, 255, 0.12); border-radius: 8px; box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.7), 0 2px 8px rgba(0, 0, 0, 0.3); margin-top: 8px; margin-bottom: 4px;}",
@@ -95,6 +156,17 @@ QUICK_PRESETS = (
     ("Tắt toàn bộ đèn (Stealth Dark)", ("#000000", 0, 0, 1.0, 0)),
     ("Sóng Cầu Vồng (Rainbow Wave)", ("#8D8BFF", 80, 1, 1.0, 0)),
     ("Nhịp thở Tím (Violet Breathing)", ("#8D8BFF", 80, 2, 1.0, 0)),
+)
+
+QUICK_PRESETS_EN = (
+    ("Custom", None),
+    ("Alienware Violet (Default)", ("#8D8BFF", 80, 0, 1.0, 0)),
+    ("Cyber Cyan", ("#00E5D0", 100, 0, 1.0, 0)),
+    ("Battle Red", ("#FF0000", 100, 0, 1.0, 0)),
+    ("Pure White", ("#FFFFFF", 80, 0, 1.0, 0)),
+    ("Stealth Dark (Off)", ("#000000", 0, 0, 1.0, 0)),
+    ("Rainbow Wave", ("#8D8BFF", 80, 1, 1.0, 0)),
+    ("Violet Breathing", ("#8D8BFF", 80, 2, 1.0, 0)),
 )
 
 PROFILE_LIGHTING_PRESETS = {
@@ -199,6 +271,15 @@ class LedPage(Gtk.Box):
         self.zone_buttons = {}
         self.swatch_colors = []
         self.region = "keyboard"
+        self.region_effects = {
+            "all": {"effect": 0, "speed": 1.0, "direction": 0},
+            "keyboard": {"effect": 0, "speed": 1.0, "direction": 0},
+            "power": {"effect": 0, "speed": 1.0, "direction": 0},
+            "lid": {"effect": 0, "speed": 1.0, "direction": 0},
+            "stadium": {"effect": 0, "speed": 1.0, "direction": 0},
+        }
+        self._last_streamed_kb_colors = None
+        self._last_streamed_ch_colors = None
         self.provider = Gtk.CssProvider()
         self._last_lid_cache = None
         self._last_power_cache = None
@@ -211,19 +292,22 @@ class LedPage(Gtk.Box):
         self._key_positions = {}
         self._stadium_positions = {}
         self._init_spatial_coordinates()
+        self.current_language = "vi"
         self.connect("map", lambda *_: self._resume_animation())
         self.connect("unmap", lambda *_: self._stop_animation())
         self.add_css_class("led-studio")
         self.append(self._label("ALIENFX  /  LIGHTING CONTROL", "section-eyebrow"))
         heading = Gtk.Box(spacing=12)
-        heading.append(self._label("Điều khiển ánh sáng AlienFX", "title-2"))
-        badge = self._label("ĐIỀU KHIỂN TRỰC TIẾP", "accent")
-        badge.set_tooltip_text("Kết nối trực tiếp hệ thống đèn AlienFX trên laptop")
-        badge.set_hexpand(True)
-        badge.set_halign(Gtk.Align.END)
-        heading.append(badge)
+        self.led_title_label = self._label("Điều khiển ánh sáng AlienFX", "title-2")
+        heading.append(self.led_title_label)
+        self.led_badge = self._label("ĐIỀU KHIỂN TRỰC TIẾP", "accent")
+        self.led_badge.set_tooltip_text("Kết nối trực tiếp hệ thống đèn AlienFX trên laptop")
+        self.led_badge.set_hexpand(True)
+        self.led_badge.set_halign(Gtk.Align.END)
+        heading.append(self.led_badge)
         self.append(heading)
-        self.append(self._label("Chọn vùng trên mô hình, phối màu và áp dụng trực tiếp lên hệ thống đèn AlienFX.", "dim-label"))
+        self.led_sub_label = self._label("Chọn vùng trên mô hình, phối màu và áp dụng trực tiếp lên hệ thống đèn AlienFX.", "dim-label")
+        self.append(self.led_sub_label)
 
         regions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
                               max_children_per_line=5, min_children_per_line=1,
@@ -250,9 +334,10 @@ class LedPage(Gtk.Box):
         rear.get_style_context().add_provider(self.provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
         self.rear_preview = rear
         lid_panel = Gtk.Overlay()
-        lid_panel.set_size_request(-1, 150)
-        lid_panel.set_margin_start(28)
-        lid_panel.set_margin_end(28)
+        lid_panel.set_size_request(720, 150)
+        lid_panel.set_hexpand(False)
+        lid_panel.set_halign(Gtk.Align.CENTER)
+        lid_panel.set_valign(Gtk.Align.CENTER)
         lid_background = Gtk.Box()
         lid_background.add_css_class("led-rear-lid-panel")
         lid_background.get_style_context().add_provider(self.provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
@@ -338,7 +423,7 @@ class LedPage(Gtk.Box):
         ports.get_style_context().add_provider(self.provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
         self.rear_ports = ports
         deck.add_overlay(ports)
-        stadium = Gtk.Grid(column_spacing=2, row_spacing=0)
+        stadium = Gtk.Grid(column_spacing=0, row_spacing=0)
         stadium.set_size_request(720, 46)
         stadium.set_halign(Gtk.Align.CENTER)
         stadium.set_valign(Gtk.Align.CENTER)
@@ -356,6 +441,7 @@ class LedPage(Gtk.Box):
                 segment.set_hexpand(False)
             if column in (0, 5):
                 segment.set_size_request(61, 46)
+                self._attach_stadium_arc_hitbox(segment, zone)
             else:
                 segment.set_size_request(-1, 7)
             stadium.attach(segment, column, row, width, height)
@@ -372,7 +458,6 @@ class LedPage(Gtk.Box):
         rear_scroll.set_child(rear)
         rear_scroll.set_hexpand(True)
         model.append(rear_scroll)
-        model.append(self._label("MẶT SAU · Logo ID 1 · Stadium ID 10 (trên-phải) theo chiều kim đồng hồ tới ID 19 (trên-trái), ID 12 & 17 tạo vòng cung hai bên", "dim-label"))
 
         # Chassis Deck: authentic Alienware x17 R1 Dark Core interior
         chassis_deck = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -527,10 +612,11 @@ class LedPage(Gtk.Box):
         keyboard_scroll.set_child(chassis_deck)
         keyboard_scroll.set_hexpand(True)
         model.append(keyboard_scroll)
-        model.append(self._label(
+        self.keyboard_info_note = self._label(
             "X17 R1 · US / ANSI · 84 vùng LED BABC đã xác minh · Space không có LED",
             "dim-label",
-        ))
+        )
+        model.append(self.keyboard_info_note)
         self.append(model)
 
         selection = Gtk.Box(spacing=8)
@@ -544,17 +630,38 @@ class LedPage(Gtk.Box):
         selection.append(self.stealth_button)
         select_all = Gtk.Button(label="Chọn cả vùng")
         select_all.connect("clicked", lambda *_: self.select_region())
+        self.select_all_btn = select_all
         selection.append(select_all)
         self.append(selection)
 
-        editor = Adw.PreferencesGroup(title="Màu và độ sáng")
-        row = Adw.ActionRow(title="Màu HEX", subtitle="Áp dụng cho các phần đang chọn")
+        editor = Adw.PreferencesGroup(
+            title="Màu sắc và mẫu thiết kế",
+            description="Chọn mẫu ánh sáng thiết lập sẵn hoặc phối màu tùy chỉnh cho vùng đã chọn.",
+        )
+        self.editor_group = editor
+
+        # Quick Presets at the top of the color editor
+        self.preset_combo = Adw.ComboRow(
+            title="Mẫu ánh sáng có sẵn",
+            subtitle="Cấu hình nhanh màu và hiệu ứng được thiết lập sẵn",
+        )
+        self.preset_model = Gtk.StringList.new([name for name, _ in QUICK_PRESETS])
+        self.preset_combo.set_model(self.preset_model)
+        self.preset_combo.connect("notify::selected", self._preset_selected)
+        editor.add(self.preset_combo)
+
+        row = Adw.ActionRow(
+            title="Màu tùy chỉnh (HEX)",
+            subtitle="Nhập mã màu 6 ký tự hex áp dụng cho vùng đang chọn",
+        )
+        self.custom_color_row = row
         self.hex_entry = Gtk.Entry(text="#8D8BFF", max_length=7, width_chars=8,
                                    valign=Gtk.Align.CENTER)
         self.hex_entry.update_property([Gtk.AccessibleProperty.LABEL], ["Màu LED dạng HEX"])
         self.hex_entry.connect("changed", self._color_changed)
         row.add_suffix(self.hex_entry)
         editor.add(row)
+
         swatches = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
                                max_children_per_line=8, min_children_per_line=4,
                                row_spacing=6, column_spacing=6)
@@ -567,22 +674,36 @@ class LedPage(Gtk.Box):
             button.connect("clicked", self._swatch_clicked, color)
             swatches.insert(button, -1)
         editor.add(swatches)
+
+        brightness_row = Adw.ActionRow(
+            title="Độ sáng đèn",
+            subtitle="Điều chỉnh cường độ phát sáng AlienFX (0% – 100%)",
+        )
+        self.brightness_row = brightness_row
         self.brightness = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
         self.brightness.set_value(80)
         self.brightness.set_draw_value(True)
         self.brightness.set_hexpand(True)
+        self.brightness.set_size_request(200, -1)
+        self.brightness.set_valign(Gtk.Align.CENTER)
         self.brightness.update_property([Gtk.AccessibleProperty.LABEL], ["Độ sáng LED AlienFX, phần trăm"])
         self.brightness.connect("value-changed", lambda *_: self._color_changed())
-        editor.add(self.brightness)
+        brightness_row.add_suffix(self.brightness)
+        editor.add(brightness_row)
         self.append(editor)
 
         # General Hardware Controls (AlienFX Hardware Control)
-        hardware = Adw.PreferencesGroup(title="Điều khiển hệ thống đèn phần cứng (AlienFX)")
+        hardware = Adw.PreferencesGroup(
+            title="Áp dụng ra phần cứng (AlienFX)",
+            description="Đồng bộ thiết kế an toàn vào bộ nhớ RAM volatile 0xFFFF của laptop.",
+        )
+        self.hardware_group = hardware
 
         auto_apply_row = Adw.ActionRow(
             title="Tự động áp dụng ra đèn thật",
             subtitle="Tự động đồng bộ ra phần cứng khi chọn màu nhanh, mẫu có sẵn hoặc chế độ tối",
         )
+        self.auto_apply_row = auto_apply_row
         self.auto_apply_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
         self.auto_apply_switch.set_active(True)
         self.auto_apply_switch.update_property(
@@ -591,30 +712,28 @@ class LedPage(Gtk.Box):
         auto_apply_row.set_activatable_widget(self.auto_apply_switch)
         hardware.add(auto_apply_row)
 
-        apply_all_row = Adw.ActionRow(
-            title="Áp dụng toàn bộ máy (All Zones)",
-            subtitle="Ghi đồng thời Bàn phím (84 phím), Nút nguồn, Logo Alien và Stadium theo thiết kế hiện tại",
+        apply_actions_row = Adw.ActionRow(
+            title="Ghi cấu hình ra đèn thật",
+            subtitle="Áp dụng frame màu tĩnh an toàn vào RAM (0xFFFF) · Không ghi ROM flash",
         )
+        self.apply_actions_row = apply_actions_row
+        apply_buttons_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, valign=Gtk.Align.CENTER)
+
+        self.hardware_button = Gtk.Button(label="Gửi vùng chọn", valign=Gtk.Align.CENTER)
+        self.hardware_button.update_property(
+            [Gtk.AccessibleProperty.LABEL], ["Gửi một frame màu hiện tại tới vùng LED đang chọn"])
+        self.hardware_button.connect("clicked", self._apply_hardware_frame)
+        apply_buttons_box.append(self.hardware_button)
+
         self.apply_all_button = Gtk.Button(label="Áp dụng tất cả", valign=Gtk.Align.CENTER)
         self.apply_all_button.add_css_class("suggested-action")
         self.apply_all_button.update_property(
             [Gtk.AccessibleProperty.LABEL], ["Áp dụng toàn bộ thiết kế ánh sáng lên toàn bộ đèn của laptop"])
         self.apply_all_button.connect("clicked", self._apply_all_hardware)
-        apply_all_row.add_suffix(self.apply_all_button)
-        apply_all_row.set_activatable_widget(self.apply_all_button)
-        hardware.add(apply_all_row)
+        apply_buttons_box.append(self.apply_all_button)
 
-        hardware_row = Adw.ActionRow(
-            title="Gửi một frame vùng đang chọn",
-            subtitle="Chỉ ghi vùng đang chọn trên mô hình · volatile RAM an toàn",
-        )
-        self.hardware_button = Gtk.Button(label="Gửi vùng chọn", valign=Gtk.Align.CENTER)
-        self.hardware_button.update_property(
-            [Gtk.AccessibleProperty.LABEL], ["Gửi một frame màu hiện tại tới vùng LED đang chọn"])
-        self.hardware_button.connect("clicked", self._apply_hardware_frame)
-        hardware_row.add_suffix(self.hardware_button)
-        hardware_row.set_activatable_widget(self.hardware_button)
-        hardware.add(hardware_row)
+        apply_actions_row.add_suffix(apply_buttons_box)
+        hardware.add(apply_actions_row)
 
         self.hardware_status = self._label("Đang kiểm tra helper…", "dim-label")
         hardware.add(self.hardware_status)
@@ -622,8 +741,8 @@ class LedPage(Gtk.Box):
 
         # Hardware Autonomous Effects Menu (API-v4 Controller Engine - 0% CPU)
         hw_effects_group = Adw.PreferencesGroup(
-            title="Hiệu ứng phần cứng vi điều khiển (Hardware Effects)",
-            description="Chạy độc lập trên chip AlienFX x17 R1 (0% CPU, chạy liên tục bằng phần cứng kể cả khi tắt app)",
+            title="Hiệu ứng phần cứng vi điều khiển (0% CPU)",
+            description="Chạy độc lập trên chip AlienFX x17 R1, tự duy trì kể cả khi đóng ứng dụng.",
         )
         self.hw_effects_group = hw_effects_group
 
@@ -671,6 +790,7 @@ class LedPage(Gtk.Box):
             title="Nạp hiệu ứng vào chip",
             subtitle="Lưu vào RAM volatile slot FFFF · 0% CPU, chạy liên tục bằng chip",
         )
+        self.hw_apply_row = hw_apply_row
         self.effect_button = Gtk.Button(label="Nạp vào chip", valign=Gtk.Align.CENTER)
         self.effect_button.add_css_class("suggested-action")
         self.effect_button.update_property(
@@ -688,8 +808,8 @@ class LedPage(Gtk.Box):
 
         # Dynamic Software LED Effects Menu (AlienFX Live Effects)
         effects_group = Adw.PreferencesGroup(
-            title="Hiệu ứng phần mềm toàn máy (Software Animation)",
-            description="Mô phỏng chuyển động thời gian thực 20 FPS trên toàn bộ 85 phím bàn phím và 10 dải Stadium",
+            title="Hiệu ứng ánh sáng bàn phím (Animation)",
+            description="Mô phỏng chuyển động thời gian thực 20 FPS trên ma trận 84 phím bàn phím.",
         )
         self.effects_group = effects_group
 
@@ -703,6 +823,7 @@ class LedPage(Gtk.Box):
         effects_group.add(self.effect_combo)
 
         speed_row = Adw.ActionRow(title="Tốc độ hiệu ứng", subtitle="Điều chỉnh nhịp chuyển động (0.5x – 3.0x)")
+        self.speed_row = speed_row
         self.speed_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.5, 3.0, 0.5)
         self.speed_scale.set_value(1.0)
         self.speed_scale.set_draw_value(True)
@@ -723,6 +844,7 @@ class LedPage(Gtk.Box):
             title="Mô phỏng hiệu ứng chuyển động",
             subtitle="Hiển thị trực quan hướng di chuyển và nhịp điệu ánh sáng 20 FPS trên giao diện",
         )
+        self.anim_switch_row = anim_switch_row
         self.anim_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
         self.anim_switch.update_property([Gtk.AccessibleProperty.LABEL], ["Bật tắt mô phỏng hiệu ứng chuyển động"])
         self.anim_switch.connect("notify::active", self._anim_switch_toggled)
@@ -734,6 +856,7 @@ class LedPage(Gtk.Box):
             title="Đồng bộ frame ra toàn bộ máy",
             subtitle="Chụp frame chuyển động tức thời và ghi xuống toàn bộ 84 phím và 12 dải chassis",
         )
+        self.anim_sync_row = anim_sync_row
         self.anim_sync_button = Gtk.Button(label="Ghi frame hiện tại", valign=Gtk.Align.CENTER)
         self.anim_sync_button.update_property(
             [Gtk.AccessibleProperty.LABEL], ["Ghi frame chuyển động hiện tại ra toàn bộ đèn của laptop"])
@@ -742,70 +865,122 @@ class LedPage(Gtk.Box):
         anim_sync_row.set_activatable_widget(self.anim_sync_button)
         effects_group.add(anim_sync_row)
 
+        stream_row = Adw.ActionRow(
+            title="Truyền phát ra đèn thật (Live Streaming)",
+            subtitle="Liên tục truyền các frame hoạt ảnh thời gian thực (20 FPS) ra toàn bộ máy",
+        )
+        self.stream_row = stream_row
+        self.stream_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        self.stream_switch.update_property([Gtk.AccessibleProperty.LABEL], ["Bật tắt truyền phát trực tiếp ra đèn bàn phím thật"])
+        self.stream_switch.connect("notify::active", self._stream_switch_toggled)
+        stream_row.add_suffix(self.stream_switch)
+        stream_row.set_activatable_widget(self.stream_switch)
+        effects_group.add(stream_row)
+
         self.anim_status = self._label("Mô phỏng 20 FPS · Sẵn sàng áp dụng ra đèn thật", "dim-label")
         effects_group.add(self.anim_status)
         self.append(effects_group)
 
-        footer = Gtk.Box(spacing=12)
-        note = self._label("Hệ thống AlienFX kết nối trực tiếp · Viết vào RAM volatile an toàn", "dim-label")
-        note.set_hexpand(True)
-        footer.append(note)
-        reset = Gtk.Button(label="Đặt lại")
-        reset.connect("clicked", self._reset)
-        footer.append(reset)
-        self.append(footer)
+        # Advanced options, drafts, and profile thermal sync
+        advanced_group = Adw.PreferencesGroup(
+            title="Tùy chọn nâng cao và quản lý",
+            description="Đồng bộ hồ sơ nhiệt, quản lý tệp bản nháp và khôi phục cài đặt gốc.",
+        )
+        self.advanced_group = advanced_group
 
-        drafts = Adw.PreferencesGroup(title="Bản nháp và mẫu có sẵn")
-        preset_row = Adw.ActionRow(title="Mẫu ánh sáng có sẵn", subtitle="Cấu hình nhanh màu và hiệu ứng được thiết lập sẵn")
-        self.preset_combo = Adw.ComboRow()
-        self.preset_model = Gtk.StringList.new([name for name, _ in QUICK_PRESETS])
-        self.preset_combo.set_model(self.preset_model)
-        self.preset_combo.connect("notify::selected", self._preset_selected)
-        preset_row.add_suffix(self.preset_combo)
-        drafts.add(preset_row)
-
-        name_row = Adw.ActionRow(title="Tên thiết kế")
-        self.draft_name = Gtk.Entry(text="Thiết kế của tôi", max_length=48, width_chars=12,
-                                    valign=Gtk.Align.CENTER)
-        self.draft_name.update_property([Gtk.AccessibleProperty.LABEL], ["Tên bản nháp LED"])
-        self.draft_name.connect("changed", self._mark_draft_edited)
-        name_row.add_suffix(self.draft_name)
-        drafts.add(name_row)
-        actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE,
-                              min_children_per_line=1, max_children_per_line=2,
-                              column_spacing=8, row_spacing=8, homogeneous=True)
-        self.load_button = Gtk.Button(label="Mở bản đã lưu", tooltip_text="Tải cấu hình ánh sáng đã lưu")
-        self.load_button.connect("clicked", self._load_draft)
-        self.save_button = Gtk.Button(label="Lưu bản nháp", tooltip_text="Lưu một bản nháp; thay thế bản đã lưu trước")
-        self.save_button.add_css_class("suggested-action")
-        self.save_button.connect("clicked", self._save_draft)
-        actions.insert(self.load_button, -1)
-        actions.insert(self.save_button, -1)
-        drafts.add(actions)
-        self.draft_status = self._label("Hồ sơ cấu hình ánh sáng lưu cục bộ", "dim-label")
-        drafts.add(self.draft_status)
-        self.append(drafts)
-
-        sync_group = Adw.PreferencesGroup(title="Đồng bộ hồ sơ nhiệt và năng lượng")
         sync_row = Adw.ActionRow(
             title="Đồng bộ ánh sáng theo Profile",
             subtitle="Tự động chuyển màu sắc theo chế độ Yên tĩnh, Cân bằng hoặc Hiệu năng",
         )
+        self.sync_row = sync_row
         self.sync_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
         self.sync_switch.update_property(
             [Gtk.AccessibleProperty.LABEL], ["Bật tắt đồng bộ ánh sáng theo hồ sơ nhiệt"])
         self.sync_switch.connect("notify::active", self._profile_sync_toggled)
         sync_row.add_suffix(self.sync_switch)
         sync_row.set_activatable_widget(self.sync_switch)
-        sync_group.add(sync_row)
+        advanced_group.add(sync_row)
+
         self.sync_status = self._label(
             "Chế độ đồng bộ: Tắt · Giữ nguyên thiết kế tùy chỉnh", "dim-label")
-        sync_group.add(self.sync_status)
-        self.append(sync_group)
+        advanced_group.add(self.sync_status)
+
+        # Collapsible Draft Management
+        draft_expander = Adw.ExpanderRow(
+            title=t("led.draft_mgmt_title", self.current_language),
+            subtitle=t("led.draft_mgmt_sub", self.current_language),
+        )
+        self.draft_expander = draft_expander
+
+        name_row = Adw.ActionRow(title=t("led.draft_name", self.current_language))
+        self.name_row = name_row
+        self.draft_name = Gtk.Entry(
+            text=t("led.draft_name_default", self.current_language),
+            max_length=48, width_chars=16, valign=Gtk.Align.CENTER
+        )
+        self.draft_name.update_property(
+            [Gtk.AccessibleProperty.LABEL],
+            [t("led.draft_name_acc", self.current_language)],
+        )
+        self.draft_name.connect("changed", self._mark_draft_edited)
+        name_row.add_suffix(self.draft_name)
+        draft_expander.add_row(name_row)
+
+        draft_actions_row = Adw.ActionRow(
+            title=t("led.draft_actions", self.current_language),
+            subtitle=t("led.draft_actions_sub", self.current_language),
+        )
+        self.draft_actions_row = draft_actions_row
+        draft_buttons_box = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
+        self.load_button = Gtk.Button(
+            label=t("led.load_saved", self.current_language),
+            tooltip_text=t("led.load_saved_tooltip", self.current_language),
+        )
+        self.load_button.connect("clicked", self._load_draft)
+        self.save_button = Gtk.Button(
+            label=t("led.save_draft", self.current_language),
+            tooltip_text=t("led.save_draft_tooltip", self.current_language),
+        )
+        self.save_button.add_css_class("suggested-action")
+        self.save_button.connect("clicked", self._save_draft)
+        draft_buttons_box.append(self.load_button)
+        draft_buttons_box.append(self.save_button)
+        draft_actions_row.add_suffix(draft_buttons_box)
+        draft_expander.add_row(draft_actions_row)
+
+        draft_status_row = Adw.ActionRow(title=t("led.storage_status", self.current_language))
+        self.draft_status_row = draft_status_row
+        self.draft_status = self._label(t("led.storage_status_initial", self.current_language), "dim-label")
+        draft_status_row.add_suffix(self.draft_status)
+        draft_expander.add_row(draft_status_row)
+
+        advanced_group.add(draft_expander)
+
+        # Factory Reset
+        reset_row = Adw.ActionRow(
+            title=t("led.factory_reset", self.current_language),
+            subtitle=t("led.factory_reset_sub", self.current_language),
+        )
+        self.reset_row = reset_row
+        reset = Gtk.Button(
+            label=t("led.reset_button", self.current_language),
+            tooltip_text=t("led.reset_button_tooltip", self.current_language),
+            valign=Gtk.Align.CENTER,
+        )
+        self.reset_button = reset
+        reset.connect("clicked", self._reset)
+        reset_row.add_suffix(reset)
+        reset_row.set_activatable_widget(reset)
+        advanced_group.add(reset_row)
+
+        self.append(advanced_group)
 
         self.region_buttons["keyboard"].set_active(True)
         self._refresh_css()
         self._sync_hardware_control()
+
+    def _t(self, msg: str | None) -> str:
+        return t_message(msg, getattr(self, "current_language", "vi"))
 
     @staticmethod
     def _label(text, style):
@@ -824,6 +999,37 @@ class LedPage(Gtk.Box):
         self.zone_buttons[key] = button
         self.colors[key] = ("#8D8BFF", 80)
         return button
+
+    @staticmethod
+    def _attach_stadium_arc_hitbox(button: Gtk.ToggleButton, zone_id: int) -> None:
+        """Restrict click hitbox for curved end caps (ID 12 and 17) to the 7px border rim only.
+
+        Prevents clicks in the hollow center (honeycomb vents) or outside the arc from toggling the zone.
+        """
+        ctrl = Gtk.GestureClick.new()
+        ctrl.set_name("stadium_arc_hitbox")
+        ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+
+        def on_press(gesture, _n_press, x, y):
+            # Center of the semicircle in button local coordinates (width 61, height 46):
+            # ID 12 (right arc): arc center at (38, 23)
+            # ID 17 (left arc): arc center at (23, 23)
+            if zone_id == 12:
+                on_straight_strip = (y <= 7.5 or y >= 38.5) and (0 <= x <= 61.5)
+                dx = x - 38.0
+                dy = y - 23.0
+                on_curved_rim = (dx >= 0 and 16.0 * 16.0 <= (dx * dx + dy * dy) <= 26.0 * 26.0)
+            else:
+                on_straight_strip = (y <= 7.5 or y >= 38.5) and (-0.5 <= x <= 61.0)
+                dx = x - 23.0
+                dy = y - 23.0
+                on_curved_rim = (dx <= 0 and 16.0 * 16.0 <= (dx * dx + dy * dy) <= 26.0 * 26.0)
+
+            if not (on_curved_rim or on_straight_strip):
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+
+        ctrl.connect("pressed", on_press)
+        button.add_controller(ctrl)
 
     def _refresh_alien_logo(self, override_colors=None):
         colors = override_colors if override_colors is not None else self.colors
@@ -853,6 +1059,39 @@ class LedPage(Gtk.Box):
                '</svg>').encode()
         self.power_preview.set_paintable(Gdk.Texture.new_from_bytes(GLib.Bytes.new(svg)))
 
+    @staticmethod
+    def _zone_to_region(key: str) -> str:
+        if key.startswith("key-"):
+            return "keyboard"
+        if key.startswith("stadium-"):
+            return "stadium"
+        if key == "lid":
+            return "lid"
+        if key == "power":
+            return "power"
+        return "keyboard"
+
+    def _region_label(self, reg=None) -> str:
+        r = reg or self.region
+        is_vi = getattr(self, "current_language", "vi") == "vi"
+        if is_vi:
+            labels = {
+                "all": "Toàn bộ máy",
+                "keyboard": "Bàn phím",
+                "power": "Nút nguồn",
+                "lid": "Logo Alien",
+                "stadium": "Stadium",
+            }
+        else:
+            labels = {
+                "all": "Entire System",
+                "keyboard": "Keyboard",
+                "power": "Power Button",
+                "lid": "Alien Logo",
+                "stadium": "Stadium Ring",
+            }
+        return labels.get(r, r)
+
     def _region_keys(self):
         if self.region == "all":
             return list(self.zone_buttons.keys())
@@ -867,19 +1106,152 @@ class LedPage(Gtk.Box):
                 self.select_region()
             if hasattr(self, "hardware_button"):
                 self._sync_hardware_control()
-            if hasattr(self, "hw_zone_combo"):
-                if region == "power":
-                    self.hw_zone_combo.set_selected(1)
-                elif region == "lid":
-                    self.hw_zone_combo.set_selected(0)
+            self._sync_region_effects_ui()
+
+    def _sync_region_effects_ui(self):
+        reg = self.region
+        is_vi = getattr(self, "current_language", "vi") == "vi"
+        cfg = self.region_effects.get(reg, {"effect": 0, "speed": 1.0, "direction": 0})
+        self._syncing_editor = True
+        try:
+            if hasattr(self, "effect_combo"):
+                self.effect_combo.set_selected(cfg["effect"])
+            if hasattr(self, "speed_scale"):
+                self.speed_scale.set_value(cfg["speed"])
+            if hasattr(self, "direction_combo"):
+                self.direction_combo.set_selected(cfg["direction"])
+            self._anim_effect_idx = cfg["effect"]
+            self._anim_speed = cfg["speed"]
+            self._anim_direction_idx = cfg["direction"]
+        finally:
+            self._syncing_editor = False
+
+        lbl = self._region_label()
+        if hasattr(self, "hw_effects_group"):
+            self.hw_effects_group.set_visible(reg in ("power", "lid", "stadium", "all"))
+            if reg in ("power", "lid", "stadium"):
+                if is_vi:
+                    self.hw_effects_group.set_title(f"Hiệu ứng phần cứng vi điều khiển · {lbl}")
+                    self.hw_effects_group.set_description(
+                        f"Chạy độc lập trên chip AlienFX cho {lbl} (0% CPU, tự duy trì kể cả khi đóng app)"
+                    )
+                else:
+                    self.hw_effects_group.set_title(f"Hardware Microcontroller Effects · {lbl}")
+                    self.hw_effects_group.set_description(
+                        f"Autonomous AlienFX hardware playback for {lbl} (0% CPU, persists after exit)"
+                    )
+            else:
+                self.hw_effects_group.set_title(
+                    "Hiệu ứng phần cứng vi điều khiển (0% CPU)" if is_vi else "Hardware Effects (0% CPU)"
+                )
+                self.hw_effects_group.set_description(
+                    "Chạy độc lập trên chip AlienFX x17 R1, tự duy trì kể cả khi đóng ứng dụng."
+                    if is_vi else "Runs autonomously on AlienFX chip, persists even after closing app."
+                )
+
+        if hasattr(self, "hw_zone_combo"):
+            self.hw_zone_combo.set_visible(reg == "all")
+
+        if hasattr(self, "effects_group"):
+            self.effects_group.set_visible(reg in ("keyboard", "all"))
+            if reg == "keyboard":
+                self.effects_group.set_title(
+                    "Hiệu ứng ánh sáng bàn phím (Animation)" if is_vi else "Keyboard Lighting Effects (Animation)"
+                )
+                self.effects_group.set_description(
+                    "Mô phỏng chuyển động thời gian thực 20 FPS trên ma trận 84 phím bàn phím."
+                    if is_vi else "Real-time 20 FPS animation simulation across 84-key keyboard matrix."
+                )
+            else:
+                self.effects_group.set_title(
+                    f"Hiệu ứng chuyển động · {lbl}" if is_vi else f"Lighting Animation · {lbl}"
+                )
+                self.effects_group.set_description(
+                    "Mô phỏng và truyền phát hiệu ứng 20 FPS đồng bộ lên toàn bộ máy (bàn phím, logo, stadium)."
+                    if is_vi else "Simulate and stream 20 FPS animations synchronized across all lighting zones."
+                )
+
+        if hasattr(self, "effect_combo"):
+            if is_vi:
+                self.effect_combo.set_title(f"Hiệu ứng cho {lbl}")
+                self.effect_combo.set_subtitle(f"Áp dụng trực tiếp vào {lbl}")
+            else:
+                self.effect_combo.set_title(f"Animation Effect for {lbl}")
+                self.effect_combo.set_subtitle(f"Applied directly to {lbl}")
+
+        if hasattr(self, "stream_row"):
+            if reg == "all":
+                self.stream_row.set_title(
+                    "Truyền phát ra Toàn bộ máy (Live Streaming)" if is_vi else "Live Stream to Entire System"
+                )
+                self.stream_row.set_subtitle(
+                    "Liên tục truyền các frame hoạt ảnh thời gian thực (30 FPS) ra toàn bộ máy"
+                    if is_vi else "Continuously stream real-time animation frames (30 FPS) to hardware"
+                )
+            else:
+                self.stream_row.set_title(
+                    f"Truyền phát ra {lbl} (Live Streaming)" if is_vi else f"Live Stream to {lbl}"
+                )
+                self.stream_row.set_subtitle(
+                    f"Liên tục truyền các frame hoạt ảnh thời gian thực (30 FPS) ra {lbl}"
+                    if is_vi else f"Continuously stream real-time animation frames (30 FPS) to {lbl}"
+                )
+
+        if hasattr(self, "anim_sync_button"):
+            self.anim_sync_button.set_label("Nạp toàn bộ máy" if is_vi else "Flash to Entire System")
+
+        if hasattr(self, "hardware_button"):
+            if reg == "all":
+                self.hardware_button.set_label("Gửi toàn bộ máy" if is_vi else "Apply All Zones")
+            else:
+                self.hardware_button.set_label(
+                    f"Gửi màu tĩnh vào {lbl}" if is_vi else f"Apply Static to {lbl}"
+                )
+
+        if hasattr(self, "anim_status"):
+            eff_name = self.effect_model.get_string(cfg["effect"]) if hasattr(self, "effect_model") else ("Hiệu ứng" if is_vi else "Effect")
+            if cfg["effect"] == 0:
+                self.anim_status.set_text(
+                    f"Mô phỏng 20 FPS ({lbl}) · Màu tĩnh · Sẵn sàng áp dụng ra đèn thật"
+                    if is_vi else f"20 FPS Simulation ({lbl}) · Static Color · Ready to apply to hardware"
+                )
+            else:
+                streaming = hasattr(self, "stream_switch") and self.stream_switch.get_active()
+                if is_vi:
+                    prefix = "Đang truyền phát" if streaming else "Mô phỏng"
+                    self.anim_status.set_text(f"{prefix} ({lbl}): {eff_name} (20 FPS)")
+                else:
+                    prefix = "Live streaming" if streaming else "Simulating"
+                    self.anim_status.set_text(f"{prefix} ({lbl}): {eff_name} (20 FPS)")
+
+        if hasattr(self, "hw_zone_combo"):
+            if reg == "power":
+                self.hw_zone_combo.set_selected(1)
+            elif reg == "lid":
+                self.hw_zone_combo.set_selected(0)
+            elif reg == "stadium":
+                self.hw_zone_combo.set_selected(2)
+
+        if hasattr(self, "effect_button"):
+            if reg == "power":
+                self.effect_button.set_label("Nạp vào Nút nguồn" if is_vi else "Flash to Power Button")
+            elif reg == "lid":
+                self.effect_button.set_label("Nạp vào Logo Alien" if is_vi else "Flash to Alien Logo")
+            elif reg == "keyboard":
+                self.effect_button.set_label("Nạp vào Bàn phím" if is_vi else "Flash to Keyboard")
+            elif reg == "stadium":
+                self.effect_button.set_label("Nạp vào Stadium" if is_vi else "Flash to Stadium Ring")
+            else:
+                self.effect_button.set_label("Nạp toàn bộ máy" if is_vi else "Flash to Entire System")
 
     def _all_hardware_frames(self):
         colors = self.colors
-        if self._anim_effect_idx != 0 and self.anim_switch.get_active():
+        has_anim = (self._anim_effect_idx != 0 or
+                    any(cfg.get("effect", 0) > 0 for cfg in self.region_effects.values()))
+        if has_anim and hasattr(self, "anim_switch") and self.anim_switch.get_active():
             base_hex = self.hex_entry.get_text() if not self.hex_entry.has_css_class("error") else "#8D8BFF"
             colors = self._compute_anim_frame(
-                self._anim_effect_idx, self._anim_time, self._anim_speed,
-                self._anim_direction_idx, self.colors, base_hex,
+                t=self._anim_time, base_colors=self.colors, base_hex=base_hex
             )
 
         def rgb(key):
@@ -897,11 +1269,12 @@ class LedPage(Gtk.Box):
 
     def _hardware_frame(self):
         colors = self.colors
-        if self._anim_effect_idx != 0 and self.anim_switch.get_active():
+        has_anim = (self._anim_effect_idx != 0 or
+                    any(cfg.get("effect", 0) > 0 for cfg in self.region_effects.values()))
+        if has_anim and hasattr(self, "anim_switch") and self.anim_switch.get_active():
             base_hex = self.hex_entry.get_text() if not self.hex_entry.has_css_class("error") else "#8D8BFF"
             colors = self._compute_anim_frame(
-                self._anim_effect_idx, self._anim_time, self._anim_speed,
-                self._anim_direction_idx, self.colors, base_hex,
+                t=self._anim_time, base_colors=self.colors, base_hex=base_hex, region=self.region
             )
 
         def rgb(key):
@@ -914,12 +1287,14 @@ class LedPage(Gtk.Box):
                                 for row, ids in enumerate(BABC_KEY_IDS)
                                 for index, led_id in enumerate(ids) if led_id is not None]
         if self.region == "power":
-            return "chassis", [[0, *rgb("power")]]
+            return "chassis", [[0, *rgb("power")], [1, *rgb("lid")],
+                               *[[z, *rgb(f"stadium-{z}")] for z in range(10, 20)]]
         if self.region == "lid":
-            return "chassis", [[1, *rgb("lid")]]
+            return "chassis", [[1, *rgb("lid")], [0, *rgb("power")],
+                               *[[z, *rgb(f"stadium-{z}")] for z in range(10, 20)]]
         if self.region == "stadium":
-            return "chassis", [[zone, *rgb(f"stadium-{zone}")]
-                               for zone in range(10, 20)]
+            return "chassis", [*[[z, *rgb(f"stadium-{z}")] for z in range(10, 20)],
+                               [0, *rgb("power")], [1, *rgb("lid")]]
         if self.region == "all":
             ch_colors = [[0, *rgb("power")], [1, *rgb("lid")]]
             ch_colors.extend([zone, *rgb(f"stadium-{zone}")] for zone in range(10, 20))
@@ -936,9 +1311,9 @@ class LedPage(Gtk.Box):
                 self.effect_button.set_sensitive(False)
             if hasattr(self, "anim_sync_button"):
                 self.anim_sync_button.set_sensitive(False)
-            self.hardware_status.set_text("LED helper đang xử lý; vui lòng chờ…")
+            self.hardware_status.set_text(self._t("LED helper đang xử lý; vui lòng chờ…"))
             if hasattr(self, "hw_effect_status"):
-                self.hw_effect_status.set_text("LED helper đang xử lý; vui lòng chờ…")
+                self.hw_effect_status.set_text(self._t("LED helper đang xử lý; vui lòng chờ…"))
             return
 
         kb_reason = self.led_client.unavailable_reason("keyboard")
@@ -948,12 +1323,12 @@ class LedPage(Gtk.Box):
         if hasattr(self, "apply_all_button"):
             self.apply_all_button.set_sensitive(can_apply_all)
             self.apply_all_button.set_tooltip_text(
-                kb_reason or ch_reason or "Ghi đồng thời toàn bộ Bàn phím, Nút nguồn, Logo và Stadium."
+                self._t(kb_reason or ch_reason or "Ghi đồng thời toàn bộ Bàn phím, Nút nguồn, Logo và Stadium.")
             )
         if hasattr(self, "anim_sync_button"):
             self.anim_sync_button.set_sensitive(can_apply_all)
             self.anim_sync_button.set_tooltip_text(
-                kb_reason or ch_reason or "Ghi frame chuyển động hiện tại ra toàn bộ đèn của laptop."
+                self._t(kb_reason or ch_reason or "Ghi frame chuyển động hiện tại ra toàn bộ đèn của laptop.")
             )
 
         target, _colors = self._hardware_frame()
@@ -963,27 +1338,40 @@ class LedPage(Gtk.Box):
             region_reason = self.led_client.unavailable_reason(target)
         if hasattr(self, "hardware_button"):
             self.hardware_button.set_sensitive(region_reason is None)
-            self.hardware_button.set_tooltip_text(region_reason or f"Gửi đúng một frame cho vùng {self.region}.")
+            reg_lbl = self._region_label()
+            self.hardware_button.set_tooltip_text(
+                self._t(region_reason) if region_reason else (
+                    f"Gửi đúng một frame cho vùng {self.region}."
+                    if getattr(self, "current_language", "vi") == "vi"
+                    else f"Send a single frame to {reg_lbl}."
+                )
+            )
 
         can_effect = (ch_reason is None)
         if hasattr(self, "effect_button"):
             self.effect_button.set_sensitive(can_effect)
             hw_idx = self.hw_effect_combo.get_selected() if hasattr(self, "hw_effect_combo") else 0
-            eff_label = HARDWARE_EFFECT_NAMES[hw_idx] if 0 <= hw_idx < len(HARDWARE_EFFECT_NAMES) else "Hiệu ứng phần cứng"
+            is_vi = getattr(self, "current_language", "vi") == "vi"
+            names = HARDWARE_EFFECT_NAMES if is_vi else HARDWARE_EFFECT_NAMES_EN
+            eff_label = names[hw_idx] if 0 <= hw_idx < len(names) else ("Hiệu ứng phần cứng" if is_vi else "Hardware Effect")
             effect_tip = (
-                ch_reason if ch_reason
-                else f"Nạp hiệu ứng {eff_label} chạy độc lập trên chip x17 R1 (0% CPU)."
+                self._t(ch_reason) if ch_reason
+                else (
+                    f"Nạp hiệu ứng {eff_label} chạy độc lập trên chip x17 R1 (0% CPU)."
+                    if is_vi else
+                    f"Flash {eff_label} effect to run independently on x17 R1 chip (0% CPU)."
+                )
             )
             self.effect_button.set_tooltip_text(effect_tip)
 
         if kb_reason or ch_reason:
-            self.hardware_status.set_text(kb_reason or ch_reason)
+            self.hardware_status.set_text(self._t(kb_reason or ch_reason))
             if hasattr(self, "hw_effect_status"):
-                self.hw_effect_status.set_text(ch_reason or "Chassis LED helper không khả dụng.")
+                self.hw_effect_status.set_text(self._t(ch_reason or "Chassis LED helper không khả dụng."))
         else:
-            self.hardware_status.set_text("Sẵn sàng áp dụng thiết kế lên đèn thật.")
-            if hasattr(self, "hw_effect_status") and not self.hw_effect_status.get_text().startswith("Đã nạp") and not self.hw_effect_status.get_text().startswith("Đang nạp"):
-                self.hw_effect_status.set_text("Sẵn sàng nạp hiệu ứng phần cứng vào vi điều khiển.")
+            self.hardware_status.set_text(self._t("Sẵn sàng áp dụng thiết kế lên đèn thật."))
+            if hasattr(self, "hw_effect_status") and not self.hw_effect_status.get_text().startswith("Đã nạp") and not self.hw_effect_status.get_text().startswith("Đang nạp") and not self.hw_effect_status.get_text().startswith("Successfully") and not self.hw_effect_status.get_text().startswith("Flashing"):
+                self.hw_effect_status.set_text(self._t("Sẵn sàng nạp hiệu ứng phần cứng vào vi điều khiển."))
 
     def _apply_all_hardware(self, *_):
         if self.led_client.busy:
@@ -997,7 +1385,7 @@ class LedPage(Gtk.Box):
             self.effect_button.set_sensitive(False)
         if hasattr(self, "anim_sync_button"):
             self.anim_sync_button.set_sensitive(False)
-        self.hardware_status.set_text("Đang áp dụng toàn bộ đèn trên máy…")
+        self.hardware_status.set_text(self._t("Đang áp dụng toàn bộ đèn trên máy…"))
         if not self.led_client.request_all(kb_colors, ch_colors, self._hardware_finished):
             self._sync_hardware_control()
 
@@ -1011,7 +1399,14 @@ class LedPage(Gtk.Box):
             tempo_idx = self.hw_tempo_combo.get_selected() if hasattr(self, "hw_tempo_combo") else 0
             tempo = HARDWARE_TEMPOS[tempo_idx][1] if 0 <= tempo_idx < len(HARDWARE_TEMPOS) else 100
             zone_idx = self.hw_zone_combo.get_selected() if hasattr(self, "hw_zone_combo") else 0
-            zone = HARDWARE_ZONES[zone_idx][1] if 0 <= zone_idx < len(HARDWARE_ZONES) else 1
+            if self.region == "power":
+                zone = 0
+            elif self.region == "lid":
+                zone = 1
+            elif self.region == "stadium":
+                zone = "stadium"
+            else:
+                zone = HARDWARE_ZONES[zone_idx][1] if 0 <= zone_idx < len(HARDWARE_ZONES) else 1
             eff_title = HARDWARE_EFFECT_NAMES[hw_idx]
         else:
             if self._anim_effect_idx == 0:
@@ -1024,17 +1419,29 @@ class LedPage(Gtk.Box):
 
             effect_map = {
                 0: ("breathing", 80),
-                1: ("morph", 100),       # Rainbow Wave -> Morph
+                1: ("rainbow", 100),      # Rainbow Wave -> Rainbow
                 2: ("breathing", 80),     # Breathing
                 3: ("spectrum", 120),     # Spectrum Cycle
                 4: ("pulse", 80),         # Knight Rider -> Pulse
                 5: ("morph", 100),        # Ripple -> Morph
+                6: ("rainbow", 100),      # Theater Chase -> Rainbow
             }
             effect_type, tempo = effect_map.get(self._anim_effect_idx, ("breathing", 100))
-            zone = 0 if self.region == "power" else 1
+            if self.region == "power":
+                zone = 0
+            elif self.region == "stadium":
+                zone = "stadium"
+            else:
+                zone = 1
             eff_title = self.effect_model.get_string(self._anim_effect_idx) if hasattr(self, "effect_model") else effect_type
 
-        val, bri = self.colors.get("power" if zone == 0 else "lid", ("#8D8BFF", 80))
+        if zone == 0:
+            color_key = "power"
+        elif zone == "stadium":
+            color_key = "stadium-10"
+        else:
+            color_key = "lid"
+        val, bri = self.colors.get(color_key, ("#8D8BFF", 80))
         color = [round(int(val[i:i+2], 16) * bri / 100) for i in (1, 3, 5)]
 
         color_b = [0, 229, 208]
@@ -1055,9 +1462,9 @@ class LedPage(Gtk.Box):
             self.anim_sync_button.set_sensitive(False)
 
         msg = f"Đang nạp hiệu ứng {eff_title} vào chip phần cứng…"
-        self.hardware_status.set_text(msg)
+        self.hardware_status.set_text(self._t(msg))
         if hasattr(self, "hw_effect_status"):
-            self.hw_effect_status.set_text(msg)
+            self.hw_effect_status.set_text(self._t(msg))
 
         if not self.led_client.request_effect(zone, effect_type, color, color_b, tempo, self._hardware_finished):
             self._sync_hardware_control()
@@ -1074,15 +1481,15 @@ class LedPage(Gtk.Box):
             self.effect_button.set_sensitive(False)
         if hasattr(self, "anim_sync_button"):
             self.anim_sync_button.set_sensitive(False)
-        self.hardware_status.set_text("Đang chờ xác thực và gửi một frame…")
+        self.hardware_status.set_text(self._t("Đang chờ xác thực và gửi một frame…"))
         if not self.led_client.request(target, colors, self._hardware_finished):
             self._sync_hardware_control()
 
     def _hardware_finished(self, result):
         self._sync_hardware_control()
-        self.hardware_status.set_text(result.message)
+        self.hardware_status.set_text(self._t(result.message))
         if hasattr(self, "hw_effect_status"):
-            self.hw_effect_status.set_text(result.message)
+            self.hw_effect_status.set_text(self._t(result.message))
         if getattr(self, "_pending_auto_apply", False):
             self._pending_auto_apply = False
             GLib.idle_add(lambda: self._auto_apply_if_enabled(all_zones=True))
@@ -1107,6 +1514,147 @@ class LedPage(Gtk.Box):
                 return
             self._apply_hardware_frame()
 
+    def set_language(self, lang: str) -> None:
+        self.current_language = lang
+        is_vi = lang == "vi"
+
+        if hasattr(self, "led_title_label"):
+            self.led_title_label.set_text(t("led.title", lang))
+        if hasattr(self, "led_badge"):
+            self.led_badge.set_text(t("led.badge", lang))
+            self.led_badge.set_tooltip_text(t("led.badge_tooltip", lang))
+        if hasattr(self, "led_sub_label"):
+            self.led_sub_label.set_text(t("led.subtitle", lang))
+
+        region_titles = {
+            "vi": {"all": "Toàn bộ máy", "keyboard": "Bàn phím", "power": "Nút nguồn", "lid": "Logo Alien", "stadium": "Stadium"},
+            "en": {"all": "Entire System", "keyboard": "Keyboard", "power": "Power Button", "lid": "Alien Logo", "stadium": "Stadium Ring"},
+        }
+        for key, btn in getattr(self, "region_buttons", {}).items():
+            btn.set_label(region_titles.get(lang, region_titles["vi"]).get(key, btn.get_label()))
+
+        if hasattr(self, "keyboard_info_note"):
+            self.keyboard_info_note.set_text(t("led.keyboard_note", lang))
+        if hasattr(self, "stealth_button"):
+            self.stealth_button.set_label(t("led.stealth", lang))
+            self.stealth_button.set_tooltip_text(t("led.stealth_tooltip", lang))
+        if hasattr(self, "select_all_btn"):
+            self.select_all_btn.set_label(t("led.select_all", lang))
+
+        # Update Combo Models in-place
+        if hasattr(self, "preset_model"):
+            presets = QUICK_PRESETS if is_vi else QUICK_PRESETS_EN
+            self.preset_model.splice(0, self.preset_model.get_n_items(), [name for name, _ in presets])
+        if hasattr(self, "hw_effect_model"):
+            hw_effects = HARDWARE_EFFECT_NAMES if is_vi else HARDWARE_EFFECT_NAMES_EN
+            self.hw_effect_model.splice(0, self.hw_effect_model.get_n_items(), list(hw_effects))
+        if hasattr(self, "hw_zone_model"):
+            hw_zones = HARDWARE_ZONES if is_vi else HARDWARE_ZONES_EN
+            self.hw_zone_model.splice(0, self.hw_zone_model.get_n_items(), [name for name, _ in hw_zones])
+        if hasattr(self, "hw_tempo_model"):
+            hw_tempos = HARDWARE_TEMPOS if is_vi else HARDWARE_TEMPOS_EN
+            self.hw_tempo_model.splice(0, self.hw_tempo_model.get_n_items(), [label for label, _ in hw_tempos])
+        if hasattr(self, "effect_model"):
+            dyn_effects = DYNAMIC_EFFECTS if is_vi else DYNAMIC_EFFECTS_EN
+            self.effect_model.splice(0, self.effect_model.get_n_items(), list(dyn_effects))
+        if hasattr(self, "direction_model"):
+            directions = EFFECT_DIRECTIONS if is_vi else EFFECT_DIRECTIONS_EN
+            self.direction_model.splice(0, self.direction_model.get_n_items(), list(directions))
+
+        self.editor_group.set_title(t("led.editor_group", lang))
+        self.editor_group.set_description(t("led.editor_group_desc", lang))
+        self.preset_combo.set_title(t("led.preset_combo", lang))
+        self.preset_combo.set_subtitle(t("led.preset_combo_sub", lang))
+        self.custom_color_row.set_title(t("led.custom_color", lang))
+        self.custom_color_row.set_subtitle(t("led.custom_color_sub", lang))
+        self.brightness_row.set_title(t("led.brightness", lang))
+        self.brightness_row.set_subtitle(t("led.brightness_sub", lang))
+        self.hardware_group.set_title(t("led.hardware_group", lang))
+        self.hardware_group.set_description(t("led.hardware_group_desc", lang))
+        self.auto_apply_row.set_title(t("led.auto_apply", lang))
+        self.auto_apply_row.set_subtitle(t("led.auto_apply_sub", lang))
+        self.apply_actions_row.set_title(t("led.apply_actions_title", lang))
+        self.apply_actions_row.set_subtitle(t("led.apply_actions_sub", lang))
+        self.hardware_button.set_label(t("led.apply_selection", lang))
+        self.apply_all_button.set_label(t("led.apply_all", lang))
+        self.hw_effects_group.set_title(t("led.hw_effects_group", lang))
+        self.hw_effects_group.set_description(t("led.hw_effects_group_desc", lang))
+        self.hw_effect_combo.set_title(t("led.hw_effect", lang))
+        self.hw_effect_combo.set_subtitle(t("led.hw_effect_sub", lang))
+        self.hw_zone_combo.set_title(t("led.hw_zone", lang))
+        self.hw_zone_combo.set_subtitle(t("led.hw_zone_sub", lang))
+        if hasattr(self, "hw_color_b_row"):
+            self.hw_color_b_row.set_title(t("led.hw_color_b", lang))
+            self.hw_color_b_row.set_subtitle(t("led.hw_color_b_sub", lang))
+        self.hw_tempo_combo.set_title(t("led.hw_tempo", lang))
+        self.hw_tempo_combo.set_subtitle(t("led.hw_tempo_sub", lang))
+        self.hw_apply_row.set_title(t("led.hw_apply_title", lang))
+        self.hw_apply_row.set_subtitle(t("led.hw_apply_sub", lang))
+        self.effect_button.set_label(t("led.flash_chip", lang))
+        self.effects_group.set_title(t("led.anim_group", lang))
+        self.effects_group.set_description(t("led.anim_group_desc", lang))
+        self.effect_combo.set_title(t("led.anim_effect", lang))
+        self.speed_row.set_title(t("led.anim_speed", lang))
+        self.speed_row.set_subtitle(t("led.anim_speed_sub", lang))
+        self.direction_combo.set_title(t("led.anim_direction", lang))
+        self.direction_combo.set_subtitle(t("led.anim_direction_sub", lang))
+        if hasattr(self, "anim_switch_row"):
+            self.anim_switch_row.set_title(t("led.anim_sim_title", lang))
+            self.anim_switch_row.set_subtitle(t("led.anim_sim_sub", lang))
+        if hasattr(self, "anim_sync_row"):
+            self.anim_sync_row.set_title(t("led.anim_sync_title", lang))
+            self.anim_sync_row.set_subtitle(t("led.anim_sync_sub", lang))
+        if hasattr(self, "anim_sync_button"):
+            self.anim_sync_button.set_label(t("led.anim_sync_button", lang))
+        if hasattr(self, "stream_row"):
+            self.stream_row.set_title(t("led.live_stream_title", lang))
+            self.stream_row.set_subtitle(t("led.live_stream_sub", lang))
+        self.advanced_group.set_title(t("led.advanced_options", lang))
+        self.advanced_group.set_description(t("led.advanced_options_desc", lang))
+        self.sync_row.set_title(t("led.sync_profile_title", lang))
+        self.sync_row.set_subtitle(t("led.sync_profile_sub", lang))
+        self.draft_expander.set_title(t("led.draft_mgmt_title", lang))
+        self.draft_expander.set_subtitle(t("led.draft_mgmt_sub", lang))
+        self.name_row.set_title(t("led.draft_name", lang))
+        if hasattr(self, "draft_name"):
+            if self.draft_name.get_text() in ("Thiết kế của tôi", "My Custom Draft"):
+                self.draft_name.set_text(t("led.draft_name_default", lang))
+            self.draft_name.update_property(
+                [Gtk.AccessibleProperty.LABEL],
+                [t("led.draft_name_acc", lang)],
+            )
+        self.draft_actions_row.set_title(t("led.draft_actions", lang))
+        self.draft_actions_row.set_subtitle(t("led.draft_actions_sub", lang))
+        self.load_button.set_label(t("led.load_saved", lang))
+        self.load_button.set_tooltip_text(t("led.load_saved_tooltip", lang))
+        self.save_button.set_label(t("led.save_draft", lang))
+        self.save_button.set_tooltip_text(t("led.save_draft_tooltip", lang))
+        self.draft_status_row.set_title(t("led.storage_status", lang))
+        self.reset_row.set_title(t("led.factory_reset", lang))
+        self.reset_row.set_subtitle(t("led.factory_reset_sub", lang))
+        self.reset_button.set_label(t("led.reset_button", lang))
+        self.reset_button.set_tooltip_text(t("led.reset_button_tooltip", lang))
+
+        # Status labels translation
+        if hasattr(self, "hardware_status"):
+            self.hardware_status.set_text(t_message(self.hardware_status.get_text(), lang))
+        if hasattr(self, "hw_effect_status"):
+            self.hw_effect_status.set_text(t_message(self.hw_effect_status.get_text(), lang))
+        if hasattr(self, "anim_status"):
+            self.anim_status.set_text(t_message(self.anim_status.get_text(), lang))
+        if hasattr(self, "draft_status"):
+            self.draft_status.set_text(t_message(self.draft_status.get_text(), lang))
+        if hasattr(self, "sync_status"):
+            self.sync_status.set_text(t_message(self.sync_status.get_text(), lang))
+        if hasattr(self, "selection_label"):
+            count = len(self.selected)
+            if not is_vi:
+                self.selection_label.set_text(f"{count} {'parts' if count != 1 else 'part'} selected")
+            else:
+                self.selection_label.set_text(f"Đang chọn {count} phần")
+
+        self._sync_region_effects_ui()
+
     def select_region(self):
         keys = set(self._region_keys())
         for key, button in self.zone_buttons.items():
@@ -1118,7 +1666,11 @@ class LedPage(Gtk.Box):
         else:
             self.selected.discard(key)
         if hasattr(self, "selection_label"):
-            self.selection_label.set_text(f"Đang chọn {len(self.selected)} phần")
+            count = len(self.selected)
+            if getattr(self, "current_language", "vi") == "en":
+                self.selection_label.set_text(f"{count} {'parts' if count != 1 else 'part'} selected")
+            else:
+                self.selection_label.set_text(f"Đang chọn {count} phần")
 
     def _color_changed(self, *_):
         if self._syncing_editor:
@@ -1141,11 +1693,11 @@ class LedPage(Gtk.Box):
 
     def _mark_draft_edited(self, *_):
         if not self._syncing_editor and hasattr(self, "draft_status"):
-            self.draft_status.set_text("Có thay đổi chưa lưu vào hồ sơ")
+            self.draft_status.set_text(self._t("Có thay đổi chưa lưu vào hồ sơ"))
 
     def _save_draft(self, *_):
         if self.hex_entry.has_css_class("error"):
-            self.draft_status.set_text("Hãy sửa màu HEX không hợp lệ trước khi lưu.")
+            self.draft_status.set_text(self._t("Hãy sửa màu HEX không hợp lệ trước khi lưu."))
             return
         try:
             self.draft_store.save(
@@ -1156,15 +1708,15 @@ class LedPage(Gtk.Box):
                 direction=self._anim_direction_idx,
             )
         except (OSError, ValueError, UnicodeError) as exc:
-            self.draft_status.set_text(f"Không lưu được bản nháp: {exc}")
+            self.draft_status.set_text(self._t(f"Không lưu được bản nháp: {exc}"))
             return
-        self.draft_status.set_text("Đã lưu cấu hình ánh sáng vào máy")
+        self.draft_status.set_text(self._t("Đã lưu cấu hình ánh sáng vào máy"))
 
     def _load_draft(self, *_):
         try:
             record = self.draft_store.load(self.colors)
         except (OSError, ValueError, UnicodeError) as exc:
-            self.draft_status.set_text(f"Không mở được bản nháp: {exc}")
+            self.draft_status.set_text(self._t(f"Không mở được bản nháp: {exc}"))
             return
         self._stop_animation()
         colors = record.colors if hasattr(record, "colors") else record[1]
@@ -1173,6 +1725,13 @@ class LedPage(Gtk.Box):
         speed = getattr(record, "speed", 1.0)
         direction = getattr(record, "direction", 0)
         self.colors = colors
+        self._anim_effect_idx = effect
+        self._anim_speed = speed
+        self._anim_direction_idx = direction
+        for reg in self.region_effects:
+            self.region_effects[reg]["effect"] = effect
+            self.region_effects[reg]["speed"] = speed
+            self.region_effects[reg]["direction"] = direction
         self._syncing_editor = True
         try:
             self.draft_name.set_text(name)
@@ -1193,10 +1752,15 @@ class LedPage(Gtk.Box):
         self._refresh_css()
         if effect != 0:
             self._start_animation()
-        self.draft_status.set_text("Đã mở cấu hình ánh sáng đã lưu")
+        self.draft_status.set_text(self._t("Đã mở cấu hình ánh sáng đã lưu"))
 
     def _blackout_all(self, *_):
         self._stop_animation()
+        self._anim_effect_idx = 0
+        for reg in self.region_effects:
+            self.region_effects[reg]["effect"] = 0
+            self.region_effects[reg]["speed"] = 1.0
+            self.region_effects[reg]["direction"] = 0
         if hasattr(self, "effect_combo"):
             self.effect_combo.set_selected(0)
         if hasattr(self, "anim_switch"):
@@ -1233,6 +1797,13 @@ class LedPage(Gtk.Box):
             else:
                 self.colors[key] = (hex_code, bri)
         self._syncing_editor = True
+        self._anim_effect_idx = effect_idx
+        self._anim_speed = speed
+        self._anim_direction_idx = dir_idx
+        for reg in self.region_effects:
+            self.region_effects[reg]["effect"] = effect_idx
+            self.region_effects[reg]["speed"] = speed
+            self.region_effects[reg]["direction"] = dir_idx
         try:
             self.hex_entry.set_text(hex_code)
             self.hex_entry.remove_css_class("error")
@@ -1255,9 +1826,9 @@ class LedPage(Gtk.Box):
 
     def _profile_sync_toggled(self, switch, _param):
         if switch.get_active():
-            self.sync_status.set_text("Đang bật đồng bộ · Sẽ tự chuyển màu khi đổi Profile")
+            self.sync_status.set_text(self._t("Đang bật đồng bộ · Sẽ tự chuyển màu khi đổi Profile"))
         else:
-            self.sync_status.set_text("Chế độ đồng bộ: Tắt · Giữ nguyên thiết kế tùy chỉnh")
+            self.sync_status.set_text(self._t("Chế độ đồng bộ: Tắt · Giữ nguyên thiết kế tùy chỉnh"))
 
     def apply_profile_lighting(self, profile: str):
         if not hasattr(self, "sync_switch") or not self.sync_switch.get_active():
@@ -1272,6 +1843,13 @@ class LedPage(Gtk.Box):
         for zone in self.colors:
             self.colors[zone] = (preset["color"], preset["brightness"])
         self._syncing_editor = True
+        self._anim_effect_idx = preset["effect"]
+        self._anim_speed = preset["speed"]
+        self._anim_direction_idx = preset["direction"]
+        for reg in self.region_effects:
+            self.region_effects[reg]["effect"] = preset["effect"]
+            self.region_effects[reg]["speed"] = preset["speed"]
+            self.region_effects[reg]["direction"] = preset["direction"]
         try:
             self.hex_entry.set_text(preset["color"])
             self.hex_entry.remove_css_class("error")
@@ -1290,25 +1868,56 @@ class LedPage(Gtk.Box):
         if preset["effect"] != 0:
             self._start_animation()
         if hasattr(self, "sync_status"):
-            self.sync_status.set_text(f"Đang đồng bộ theo hồ sơ: {preset['name']} · AlienFX")
+            pname = self._t(preset["name"])
+            self.sync_status.set_text(self._t(f"Đang đồng bộ theo hồ sơ: {pname} · AlienFX"))
         self._auto_apply_if_enabled(all_zones=True)
 
     def _init_spatial_coordinates(self):
         for r_idx, row in enumerate(KEYBOARD_ROWS):
             col = 0
             for k_idx, (_key, width) in enumerate(row):
-                self._key_positions[f"key-{r_idx}-{k_idx}"] = (
-                    (col + width / 2.0) / 64.0,
-                    r_idx / 5.0,
-                )
+                norm_x = 0.10 + ((col + width / 2.0) / 64.0) * 0.80
+                norm_y = 0.35 + (r_idx / 5.0) * 0.40
+                self._key_positions[f"key-{r_idx}-{k_idx}"] = (norm_x, norm_y)
                 col += width
-        for idx, zone_id in enumerate(range(10, 20)):
-            self._stadium_positions[f"stadium-{zone_id}"] = (idx / 10.0, 0.5)
+
+        # Real 2D spatial & perimeter geometry for x17 R1 rear Stadium Tron Ring.
+        # (physical X across laptop, physical Y on rear deck, perimeter theta in [0, 1))
+        # Clockwise starting from top center: 10 -> 11 -> 12 -> 13 -> 14 -> 15 -> 16 -> 17 -> 18 -> 19 -> 10
+        stadium_geom = {
+            10: (0.50, 0.05, 0.00),  # Top center
+            11: (0.72, 0.05, 0.10),  # Top-right
+            12: (0.92, 0.10, 0.20),  # Right curved end cap
+            13: (0.72, 0.15, 0.30),  # Bottom-right
+            14: (0.50, 0.15, 0.40),  # Bottom center
+            15: (0.35, 0.15, 0.50),  # Bottom mid-left
+            16: (0.20, 0.15, 0.60),  # Bottom-left
+            17: (0.08, 0.10, 0.70),  # Left curved end cap
+            18: (0.20, 0.05, 0.80),  # Top-left
+            19: (0.35, 0.05, 0.90),  # Top mid-left
+        }
+        for zone_id, coords in stadium_geom.items():
+            self._stadium_positions[f"stadium-{zone_id}"] = coords
 
     def _effect_mode_changed(self, combo, _param):
+        if self._syncing_editor:
+            return
         idx = combo.get_selected()
         self._anim_effect_idx = idx
-        if idx == 0:
+
+        if self.region == "all":
+            for reg in self.region_effects:
+                self.region_effects[reg]["effect"] = idx
+                self.region_effects[reg]["speed"] = self._anim_speed
+                self.region_effects[reg]["direction"] = self._anim_direction_idx
+        else:
+            self.region_effects[self.region]["effect"] = idx
+            self.region_effects[self.region]["speed"] = self._anim_speed
+            self.region_effects[self.region]["direction"] = self._anim_direction_idx
+            self.region_effects["all"]["effect"] = 0
+
+        has_any_anim = any(cfg.get("effect", 0) > 0 for cfg in self.region_effects.values())
+        if not has_any_anim and idx == 0:
             if hasattr(self, "anim_switch") and self.anim_switch.get_active():
                 self.anim_switch.set_active(False)
             self._stop_animation()
@@ -1316,6 +1925,7 @@ class LedPage(Gtk.Box):
             if hasattr(self, "anim_switch") and not self.anim_switch.get_active():
                 self.anim_switch.set_active(True)
             self._start_animation()
+
         if hasattr(self, "hw_effect_combo"):
             if idx == 2:    # Breathing
                 self.hw_effect_combo.set_selected(0)
@@ -1328,7 +1938,7 @@ class LedPage(Gtk.Box):
         if hasattr(self, "effect_button"):
             self._sync_hardware_control()
         if not self._syncing_editor:
-            self._auto_apply_if_enabled(all_zones=True)
+            self._auto_apply_if_enabled(all_zones=(self.region == "all"))
 
     def _hw_effect_changed(self, combo, _param):
         idx = combo.get_selected()
@@ -1350,10 +1960,26 @@ class LedPage(Gtk.Box):
             entry.add_css_class("error")
 
     def _anim_speed_changed(self, scale):
-        self._anim_speed = scale.get_value()
+        if self._syncing_editor:
+            return
+        val = scale.get_value()
+        self._anim_speed = val
+        if self.region == "all":
+            for reg in self.region_effects:
+                self.region_effects[reg]["speed"] = val
+        else:
+            self.region_effects[self.region]["speed"] = val
 
     def _anim_direction_changed(self, combo, _param):
-        self._anim_direction_idx = combo.get_selected()
+        if self._syncing_editor:
+            return
+        idx = combo.get_selected()
+        self._anim_direction_idx = idx
+        if self.region == "all":
+            for reg in self.region_effects:
+                self.region_effects[reg]["direction"] = idx
+        else:
+            self.region_effects[self.region]["direction"] = idx
 
     def _anim_switch_toggled(self, switch, _param):
         if switch.get_active():
@@ -1362,31 +1988,88 @@ class LedPage(Gtk.Box):
             else:
                 self._start_animation()
         else:
+            if hasattr(self, "stream_switch") and self.stream_switch.get_active():
+                self.stream_switch.set_active(False)
             self._stop_animation()
             if self.effect_combo.get_selected() != 0:
                 self.effect_combo.set_selected(0)
+
+    def _stream_switch_toggled(self, switch, _param):
+        if switch.get_active():
+            if not self.anim_switch.get_active():
+                self.anim_switch.set_active(True)
+            if self.effect_combo.get_selected() == 0:
+                self.effect_combo.set_selected(1)
+            can_kb = hasattr(self.led_client, "start_keyboard_stream") and self.led_client.start_keyboard_stream()
+            can_ch = hasattr(self.led_client, "start_chassis_stream") and self.led_client.start_chassis_stream()
+            if can_kb or can_ch:
+                if hasattr(self, "anim_status"):
+                    eff_name = self.effect_model.get_string(self._anim_effect_idx)
+                    lbl = self._region_label()
+                    is_en = getattr(self, "current_language", "vi") == "en"
+                    if is_en:
+                        self.anim_status.set_text(f"Live streaming ({lbl}): {eff_name} (30 FPS)")
+                    else:
+                        self.anim_status.set_text(f"Đang truyền phát trực tiếp ({lbl}): {eff_name} (30 FPS)")
+            else:
+                switch.set_active(False)
+                if hasattr(self, "anim_status"):
+                    self.anim_status.set_text(self._t("Không thể mở phiên truyền phát đèn."))
+        else:
+            if hasattr(self.led_client, "stop_keyboard_stream"):
+                self.led_client.stop_keyboard_stream()
+            if hasattr(self.led_client, "stop_chassis_stream"):
+                self.led_client.stop_chassis_stream()
+            self._last_streamed_kb_colors = None
+            self._last_streamed_ch_colors = None
+            if hasattr(self, "anim_status"):
+                eff_name = self.effect_model.get_string(self._anim_effect_idx)
+                lbl = self._region_label()
+                is_en = getattr(self, "current_language", "vi") == "en"
+                if is_en:
+                    self.anim_status.set_text(f"Running simulation ({lbl}): {eff_name} (30 FPS)")
+                else:
+                    self.anim_status.set_text(f"Đang chạy mô phỏng ({lbl}): {eff_name} (30 FPS)")
+            if not self._syncing_editor:
+                self._auto_apply_if_enabled(all_zones=True)
 
     def _start_animation(self):
         if self._anim_timer_id is not None:
             return
         self._last_tick_time = time.monotonic()
-        self._anim_timer_id = GLib.timeout_add(50, self._animation_tick)
+        self._anim_timer_id = GLib.timeout_add(33, self._animation_tick)
         if hasattr(self, "anim_status"):
             eff_name = self.effect_model.get_string(self._anim_effect_idx)
-            self.anim_status.set_text(f"Đang chạy mô phỏng: {eff_name} (20 FPS)")
+            lbl = self._region_label()
+            streaming = hasattr(self, "stream_switch") and self.stream_switch.get_active()
+            is_en = getattr(self, "current_language", "vi") == "en"
+            if streaming:
+                prefix = "Live streaming" if is_en else "Đang truyền phát trực tiếp"
+            else:
+                prefix = "Running simulation" if is_en else "Đang chạy mô phỏng"
+            self.anim_status.set_text(f"{prefix} ({lbl}): {eff_name} (30 FPS)")
 
     def _resume_animation(self):
-        if (hasattr(self, "anim_switch") and self.anim_switch.get_active()
-                and self._anim_effect_idx != 0):
+        has_anim = (self._anim_effect_idx != 0 or
+                    any(cfg.get("effect", 0) > 0 for cfg in self.region_effects.values()))
+        if (hasattr(self, "anim_switch") and self.anim_switch.get_active() and has_anim):
             self._start_animation()
 
     def _stop_animation(self):
+        if hasattr(self, "stream_switch") and self.stream_switch.get_active():
+            self.stream_switch.set_active(False)
+        if hasattr(self.led_client, "stop_keyboard_stream"):
+            self.led_client.stop_keyboard_stream()
+        if hasattr(self.led_client, "stop_chassis_stream"):
+            self.led_client.stop_chassis_stream()
+        self._last_streamed_kb_colors = None
+        self._last_streamed_ch_colors = None
         if self._anim_timer_id is not None:
             GLib.source_remove(self._anim_timer_id)
             self._anim_timer_id = None
         self._refresh_css()
         if hasattr(self, "anim_status"):
-            self.anim_status.set_text("Mô phỏng dừng · Đang hiển thị màu tĩnh")
+            self.anim_status.set_text(self._t("Mô phỏng dừng · Đang hiển thị màu tĩnh"))
 
     def _animation_tick(self):
         now = time.monotonic()
@@ -1394,67 +2077,234 @@ class LedPage(Gtk.Box):
         self._last_tick_time = now
         self._anim_time += delta
 
-        if self._anim_effect_idx == 0:
+        has_any_anim = (self._anim_effect_idx > 0 or
+                        any(cfg.get("effect", 0) > 0 for cfg in self.region_effects.values()))
+        if not has_any_anim:
             self._stop_animation()
             return GLib.SOURCE_REMOVE
 
         base_hex = self.hex_entry.get_text() if not self.hex_entry.has_css_class("error") else "#8D8BFF"
         frame_colors = self._compute_anim_frame(
-            self._anim_effect_idx, self._anim_time, self._anim_speed,
-            self._anim_direction_idx, self.colors, base_hex
+            t=self._anim_time, base_colors=self.colors, base_hex=base_hex
         )
         self._refresh_css(frame_colors)
+
+        if hasattr(self, "stream_switch") and self.stream_switch.get_active():
+            kb_colors = self._babc_colors_from_frame(frame_colors)
+            ch_colors = self._chassis_colors_from_frame(frame_colors)
+
+            kb_anim = (self.region_effects.get("all", {}).get("effect", 0) > 0 or
+                       self.region_effects.get("keyboard", {}).get("effect", 0) > 0)
+            ch_anim = (self.region_effects.get("all", {}).get("effect", 0) > 0 or
+                       any(self.region_effects.get(r, {}).get("effect", 0) > 0 for r in ("power", "lid", "stadium")))
+
+            if hasattr(self.led_client, "send_keyboard_stream_frame"):
+                if kb_anim or kb_colors != self._last_streamed_kb_colors:
+                    self.led_client.send_keyboard_stream_frame(kb_colors)
+                    self._last_streamed_kb_colors = kb_colors
+
+            if hasattr(self.led_client, "send_chassis_stream_frame"):
+                if ch_anim or ch_colors != self._last_streamed_ch_colors:
+                    self.led_client.send_chassis_stream_frame(ch_colors)
+                    self._last_streamed_ch_colors = ch_colors
+
         return GLib.SOURCE_CONTINUE
 
-    def _compute_anim_frame(self, effect_idx, t, speed, direction_idx, base_colors, base_hex):
-        dir_factor = -1.0 if direction_idx in (1, 3) else 1.0
-        is_circular = direction_idx in (2, 3)
+    def _babc_colors_from_frame(self, frame_colors):
+        def rgb(key):
+            color, bri = frame_colors.get(key, ("#000000", 0))
+            scale = bri / 100.0
+            return [
+                round(int(color[1:3], 16) * scale),
+                round(int(color[3:5], 16) * scale),
+                round(int(color[5:7], 16) * scale),
+            ]
+        return [[led_id, *rgb(f"key-{row}-{index}")]
+                for row, ids in enumerate(BABC_KEY_IDS)
+                for index, led_id in enumerate(ids) if led_id is not None]
+
+    def _chassis_colors_from_frame(self, frame_colors):
+        def rgb(key):
+            color, bri = frame_colors.get(key, ("#000000", 0))
+            scale = bri / 100.0
+            return [
+                round(int(color[1:3], 16) * scale),
+                round(int(color[3:5], 16) * scale),
+                round(int(color[5:7], 16) * scale),
+            ]
+        ch_colors = [[0, *rgb("power")], [1, *rgb("lid")]]
+        ch_colors.extend([zone, *rgb(f"stadium-{zone}")] for zone in range(10, 20))
+        return ch_colors
+
+    def _compute_anim_frame(
+        self,
+        effect_idx=None,
+        t=0.0,
+        speed=1.0,
+        direction_idx=0,
+        base_colors=None,
+        base_hex="#8D8BFF",
+        region=None,
+    ):
+        colors_map = base_colors if base_colors is not None else self.colors
         frame = {}
+
+        is_direct_call = effect_idx is not None
+        target_region = region if region is not None else ("all" if is_direct_call else self.region)
+        all_eff = self.region_effects.get("all", {}).get("effect", 0)
 
         for z in list(self.zone_buttons.keys()):
             if z == "key-5-4":  # Space key has no LED
                 frame[z] = ("#000000", 0)
                 continue
 
-            static_color, static_bri = base_colors.get(z, (base_hex, 80))
+            static_color, static_bri = colors_map.get(z, (base_hex, 80))
+            z_reg = self._zone_to_region(z)
+
+            if is_direct_call:
+                if target_region != "all" and z_reg != target_region:
+                    frame[z] = (static_color, static_bri)
+                    continue
+                eff = effect_idx
+                spd = speed
+                dir_idx = direction_idx
+            elif all_eff > 0:
+                eff = all_eff
+                spd = self.region_effects["all"]["speed"]
+                dir_idx = self.region_effects["all"]["direction"]
+            else:
+                cfg = self.region_effects.get(z_reg, {"effect": 0, "speed": 1.0, "direction": 0})
+                eff = cfg.get("effect", 0)
+                spd = cfg.get("speed", 1.0)
+                dir_idx = cfg.get("direction", 0)
+
+            if eff == 0:
+                frame[z] = (static_color, static_bri)
+                continue
 
             if z in self._key_positions:
                 kx, ky = self._key_positions[z]
+                theta = kx
             elif z in self._stadium_positions:
-                stheta, _ = self._stadium_positions[z]
-                kx, ky = stheta, 0.5
+                kx, ky, theta = self._stadium_positions[z]
             elif z == "lid":
-                kx, ky = 0.5, 0.5
+                kx, ky, theta = 0.50, 0.20, 0.50
             else:  # power
-                kx, ky = 0.85, 0.1
+                kx, ky, theta = 0.50, 0.25, 0.50
 
-            if effect_idx == 1:  # Rainbow Wave
-                if is_circular:
-                    phi = (math.atan2(ky - 0.5, kx - 0.5) / (2 * math.pi) + 0.5) if z in self._key_positions else kx
-                    h = (phi * dir_factor + t * 0.35 * speed) % 1.0
+            dir_factor = -1.0 if dir_idx in (1, 3) else 1.0
+            is_circular = dir_idx in (2, 3)
+
+            if eff == 1:  # Rainbow Wave / Rainbow Cycle
+                dir_mult = -1.0 if dir_idx in (1, 3) else 1.0
+                j = int(t * spd * 100 * dir_mult) & 255
+                if z_reg == "stadium":
+                    # User's LightFX rainbow_cycle algorithm:
+                    # 10 Stadium LEDs evenly spaced around 256-step wheel
+                    st_i = int(z.split("-")[1]) - 10 if z.startswith("stadium-") else 0
+                    pos = ((st_i * 256 // 10) + j) & 255
+                elif is_circular:
+                    phi = (math.atan2(ky - 0.45, kx - 0.50) / (2 * math.pi) + 0.5)
+                    pos = (int(phi * 256) + j) & 255
+                elif z_reg == "keyboard":
+                    kx_norm = max(0.0, min(1.0, (kx - 0.10) / 0.80))
+                    pos = (int(kx_norm * 256) + j) & 255
+                elif z_reg == "lid":
+                    pos = (128 + j) & 255
+                else:  # power
+                    pos = (64 + j) & 255
+                r, g, b = lfx_wheel(pos)
+                frame[z] = (f"#{r:02X}{g:02X}{b:02X}", static_bri)
+
+            elif eff == 2:  # Breathing
+                pulse = 0.5 - 0.5 * math.cos(2 * math.pi * t * 0.5 * spd)
+                # Perceptual gamma smoothing for smooth organic breathing
+                smooth_pulse = pulse ** 1.8
+                bri = max(4, min(100, round(static_bri * (0.04 + 0.96 * smooth_pulse))))
+                frame[z] = (static_color, bri)
+
+            elif eff == 3:  # Spectrum Cycle
+                dir_mult = -1.0 if dir_idx in (1, 3) else 1.0
+                j = int(t * spd * 60 * dir_mult) & 255
+                if z_reg == "stadium":
+                    st_i = int(z.split("-")[1]) - 10 if z.startswith("stadium-") else 0
+                    pos = ((st_i * 256 // 10) + j) & 255
                 else:
-                    h = (kx * dir_factor + t * 0.35 * speed) % 1.0
-                frame[z] = (hsv_to_hex(h, 1.0, 1.0), static_bri)
+                    pos = j
+                r, g, b = lfx_wheel(pos)
+                frame[z] = (f"#{r:02X}{g:02X}{b:02X}", static_bri)
 
-            elif effect_idx == 2:  # Breathing
-                pulse = 0.15 + 0.85 * (0.5 - 0.5 * math.cos(2 * math.pi * t * 0.6 * speed))
-                frame[z] = (static_color, max(0, min(100, round(static_bri * pulse))))
+            elif eff == 4:  # Knight Rider
+                if z_reg == "stadium":
+                    # Circular comet gliding smoothly around the stadium track
+                    st_i = int(z.split("-")[1]) - 10 if z.startswith("stadium-") else 0
+                    th = st_i / 10.0
+                    pos = (t * 0.45 * spd * dir_factor) % 1.0
+                    d = abs(th - pos)
+                    dist = min(d, 1.0 - d)
+                    intensity = math.exp(- (dist / 0.16) ** 2)
+                    bri = max(4, min(100, round(static_bri * intensity)))
+                    frame[z] = (base_hex, bri)
+                else:
+                    # Linear scanner sweeping left and right across physical X
+                    center = 0.10 + 0.80 * (0.5 - 0.5 * math.cos(2 * math.pi * t * 0.45 * spd))
+                    dist = abs(kx - center)
+                    intensity = math.exp(- (dist / 0.20) ** 2)
+                    bri = max(4, min(100, round(static_bri * intensity)))
+                    frame[z] = (base_hex, bri)
 
-            elif effect_idx == 3:  # Spectrum Cycle
-                h = (t * 0.25 * speed) % 1.0
-                frame[z] = (hsv_to_hex(h, 1.0, 1.0), static_bri)
+            elif eff == 5:  # Radial Ripple
+                dx = (kx - 0.50)
+                dy = (ky - 0.45) * 1.5
+                r = math.sqrt(dx * dx + dy * dy)
+                wave = 0.5 + 0.5 * math.sin(r * 10.0 - t * 3.5 * spd * dir_factor)
+                h = (r * 0.7 - t * 0.20 * spd * dir_factor) % 1.0
+                bri = max(8, min(100, round(static_bri * (0.20 + 0.80 * (wave ** 2)))))
+                frame[z] = (hsv_to_hex(h, 0.95, 1.0), bri)
 
-            elif effect_idx == 4:  # Knight Rider
-                center = 0.5 - 0.5 * math.cos(2 * math.pi * t * 0.5 * speed)
-                dist = abs(kx - center)
-                intensity = math.exp(- (dist / 0.14) ** 2)
-                bri = max(6, min(100, round(static_bri * intensity)))
-                frame[z] = (base_hex, bri)
+            elif eff == 6:  # Theater Chase (from user's theaterChaseRainbow)
+                dir_mult = -1.0 if dir_idx in (1, 3) else 1.0
+                j = int(t * spd * 120 * dir_mult) & 255
+                step = int(t * spd * 10 * dir_mult)
+                if z_reg == "stadium":
+                    st_i = int(z.split("-")[1]) - 10 if z.startswith("stadium-") else 0
+                    idx_val = st_i
+                elif z_reg == "keyboard":
+                    idx_val = int(kx * 24)
+                else:
+                    idx_val = 0
+                if (idx_val + step) % 3 == 0:
+                    pos = ((idx_val * 256 // 10) + j) & 255
+                    r, g, b = lfx_wheel(pos)
+                    frame[z] = (f"#{r:02X}{g:02X}{b:02X}", static_bri)
+                else:
+                    frame[z] = ("#000000", max(4, round(static_bri * 0.08)))
 
-            elif effect_idx == 5:  # Radial Ripple
-                r = math.sqrt((kx - 0.5) ** 2 + ((ky - 0.5) * 1.5) ** 2)
-                h = (r * 1.8 - t * 0.4 * speed * dir_factor) % 1.0
-                frame[z] = (hsv_to_hex(h, 1.0, 1.0), static_bri)
+            elif eff == 7:  # Raindrops
+                wave1 = math.sin(kx * 7.0 + ky * 4.0 - t * 2.5 * spd)
+                wave2 = math.cos(kx * 11.0 - ky * 5.0 + t * 2.0 * spd)
+                wave3 = math.sin(kx * 4.0 + t * 3.0 * spd)
+                intensity = max(0.0, (wave1 + wave2 + wave3) / 3.0)
+                smooth_int = intensity ** 2.0
+                bri = max(6, min(100, round(static_bri * (0.08 + 0.92 * smooth_int))))
+                h = (kx * 0.35 + t * 0.12) % 1.0
+                frame[z] = (hsv_to_hex(h, 0.80, 1.0), bri)
+
+            elif eff == 8:  # Fire Flame
+                if z_reg == "stadium":
+                    flame_phase = math.sin(theta * 6.28 * 2.0 - t * spd * 3.5) * 0.25
+                    heat = max(0.0, min(1.0, 0.65 + flame_phase))
+                    hue = heat * 0.11
+                    bri = max(8, min(100, round(static_bri * (0.35 + 0.65 * (heat ** 1.6)))))
+                    frame[z] = (hsv_to_hex(hue, 1.0, 1.0), bri)
+                else:
+                    n1 = math.sin(kx * 9.0 + t * spd * 3.5) * 0.25
+                    n2 = math.sin(kx * 19.0 - t * spd * 5.0) * 0.15
+                    n3 = math.sin(ky * 10.0 - t * spd * 3.8) * 0.10
+                    heat = max(0.0, min(1.0, (1.05 - ky) + n1 + n2 + n3))
+                    hue = heat * 0.11  # Deep Red (0.0) -> Orange (0.05) -> Yellow (0.11)
+                    bri = max(8, min(100, round(static_bri * (0.25 + 0.75 * (heat ** 1.6)))))
+                    frame[z] = (hsv_to_hex(hue, 1.0, 1.0), bri)
 
             else:
                 frame[z] = (static_color, static_bri)
@@ -1473,7 +2323,8 @@ class LedPage(Gtk.Box):
                     f"border-top: 7px solid alpha({color}, {brightness / 100 * .92});"
                     f"border-bottom: 7px solid alpha({color}, {brightness / 100 * .92});"
                     f"border-right: none;"
-                    f"box-shadow: -2px 0 8px alpha({color}, {brightness / 100 * .65}); min-width: 61px; min-height: 0; padding: 0;"
+                    f"outline: none; box-shadow: none;"
+                    f"min-width: 61px; min-height: 0; padding: 0;"
                     f"}}"
                 )
             elif key == "stadium-12":
@@ -1484,14 +2335,17 @@ class LedPage(Gtk.Box):
                     f"border-top: 7px solid alpha({color}, {brightness / 100 * .92});"
                     f"border-bottom: 7px solid alpha({color}, {brightness / 100 * .92});"
                     f"border-left: none;"
-                    f"box-shadow: 2px 0 8px alpha({color}, {brightness / 100 * .65}); min-width: 61px; min-height: 0; padding: 0;"
+                    f"outline: none; box-shadow: none;"
+                    f"min-width: 61px; min-height: 0; padding: 0;"
                     f"}}"
                 )
             elif key.startswith("stadium-"):
                 rules.append(
                     f".led-{key} {{"
                     f"background: alpha({color}, {brightness / 100 * .92});"
-                    f"box-shadow: 0 0 8px alpha({color}, {brightness / 100 * .65}); min-width: 0; min-height: 0; padding: 0;"
+                    f"border-top: 1.5px solid transparent;"
+                    f"border-bottom: 1.5px solid transparent;"
+                    f"min-width: 0; min-height: 0; padding: 0;"
                     f"}}"
                 )
             elif key == "lid":

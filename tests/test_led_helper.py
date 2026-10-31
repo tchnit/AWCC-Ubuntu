@@ -148,7 +148,7 @@ class LedHelperTests(unittest.TestCase):
         reports = helper.power_morph_packets()
         self.assertEqual(len(reports), 5)
         self.assertTrue(all(len(report) == 34 for report in reports))
-        self.assertEqual(reports[2][:7], bytes.fromhex("00 03 23 01 00 00 01"))
+        self.assertEqual(reports[2][:7], bytes.fromhex("00 03 23 01 00 01 00"))
         self.assertEqual(
             reports[3][:19],
             bytes.fromhex("00 03 24 02 07 cf 00 64 ff 00 00 02 07 cf 00 64 00 00 ff"),
@@ -174,7 +174,7 @@ class LedHelperTests(unittest.TestCase):
         reports = helper.power_red_green_morph_packets()
         self.assertEqual(len(reports), 5)
         self.assertTrue(all(len(report) == 34 for report in reports))
-        self.assertEqual(reports[2][:7], bytes.fromhex("00 03 23 01 00 00 01"))
+        self.assertEqual(reports[2][:7], bytes.fromhex("00 03 23 01 00 01 00"))
         self.assertEqual(
             reports[3][:19],
             bytes.fromhex("00 03 24 02 07 cf 00 64 ff 00 00 02 07 cf 00 64 00 ff 00"),
@@ -434,7 +434,8 @@ class LedHelperTests(unittest.TestCase):
                          [helper.POWER_MORPH_COMMAND,"extra"],
                          [helper.LOGO_RED_GREEN_MORPH_COMMAND,"extra"],
                          [helper.POWER_RED_GREEN_MORPH_COMMAND,"extra"],
-                         [helper.EFFECT_COMMAND,"extra"]):
+                         [helper.EFFECT_COMMAND,"extra"],
+                         [helper.STREAM_COMMAND,"extra"]):
                 self.assertEqual(helper.main(args), 64)
             port.assert_not_called()
         with patch.object(helper.os, "geteuid", return_value=1000), patch.object(helper, "ChassisPort") as port:
@@ -537,3 +538,101 @@ class LedHelperTests(unittest.TestCase):
         for invalid in ({"effect": "invalid", "zone": 0}, {"effect": "breathing", "zone": 99}, {"effect": "breathing", "zone": 0, "color": [-1, 0, 0]}):
             with self.assertRaises(ValueError):
                 helper._read_applied_effect(io.StringIO(json.dumps(invalid)))
+
+    def test_apply_effect_supports_rainbow_and_stadium_multi_zone(self):
+        # Test "stadium" string identifier maps to tuple(range(10, 20))
+        payload = {"effect": "rainbow", "zone": "stadium", "tempo": 100}
+        params = helper._read_applied_effect(io.StringIO(json.dumps(payload)))
+        self.assertEqual(params["effect"], "rainbow")
+        self.assertEqual(params["zone"], tuple(range(10, 20)))
+
+        port = Mock()
+        port.status.return_value = {"status_code": 0}
+        port.set_effect_packets.return_value = [{}] * 23
+        result = helper.apply_effect(port, params, monotonic=Mock(return_value=1))
+        port.set_effect_packets.assert_called_once()
+        self.assertEqual(result["ack_count"], 23)
+        self.assertEqual(result["operation"], "chassis-apply-effect")
+        self.assertEqual(result["zone"], tuple(range(10, 20)))
+
+
+    def test_stream_chassis_frames_processes_lines_and_stops_cleanly(self):
+        port = Mock()
+        port.set_stream_frame.return_value = [{}] * 11
+        port.set_applied_colors.return_value = [{}] * 15
+        colors_payload = [[0, 10, 20, 30], [1, 40, 50, 60], *[[zone, zone, 10, 20] for zone in range(10, 20)]]
+        valid_line = json.dumps({"colors": colors_payload})
+        stream_input = io.StringIO(f"{valid_line}\n\ninvalid_json\n{valid_line}\nSTOP\n{valid_line}\n")
+        result = helper.stream_frames(port, stream_input, monotonic=Mock(return_value=5))
+        self.assertEqual(result["frame_count"], 2)
+        self.assertEqual(port.set_stream_frame.call_count, 2)
+        self.assertEqual(result["error"], "")
+
+    def test_set_applied_colors_sends_all_stadium_and_chassis_zones_without_timeout(self):
+        port = object.__new__(helper.ChassisPort)
+        port.fd = 123
+        all_chassis = [(0, (10, 20, 30)), (1, (40, 50, 60))] + [
+            (z, (z, 10, 20)) for z in range(10, 20)
+        ]
+        with patch.object(port, "send_control_output", return_value={"host_output_bytes": 34}) as send, \
+             patch.object(helper.time, "monotonic", return_value=1.0):
+            acks = port.set_applied_colors(all_chassis, deadline=5.0)
+            self.assertEqual(len(acks), 15)  # remove + new + 12 zones + finish
+            self.assertEqual(send.call_count, 15)
+            # 1st: remove (opcode 4)
+            self.assertEqual(send.call_args_list[0].args[0][:7], helper.control_packet(4)[:7])
+            # 2nd: new (opcode 1)
+            self.assertEqual(send.call_args_list[1].args[0][:7], helper.control_packet(1)[:7])
+            # Zones 10 through 19 must all be present
+            sent_zones = [call.args[0][8] for call in send.call_args_list[2:14]]
+            self.assertEqual(sent_zones, [0, 1, *range(10, 20)])
+            # Last: finish/play (opcode 3)
+            self.assertEqual(send.call_args_list[14].args[0][:7], helper.control_packet(3)[:7])
+
+    def test_applied_packet_batches_multiple_zones(self):
+        stadium_zones = tuple(range(10, 20))
+        packet = helper.applied_packet((255, 128, 64), stadium_zones)
+        self.assertEqual(len(packet), 34)
+        self.assertEqual(packet[:3], bytes((0, 3, 0x27)))
+        self.assertEqual(packet[3:6], bytes((255, 128, 64)))
+        self.assertEqual(packet[6:8], bytes((0, 10)))  # count = 10
+        self.assertEqual(packet[8:18], bytes(range(10, 20)))  # zones 10..19
+        self.assertEqual(packet[18:], bytes(16))  # 16-byte zero padding
+
+    def test_set_applied_colors_batches_identical_stadium_zones_into_single_report(self):
+        port = object.__new__(helper.ChassisPort)
+        port.fd = 123
+        stadium_same_color = [(z, (255, 128, 64)) for z in range(10, 20)]
+        with patch.object(port, "send_control_output", return_value={"host_output_bytes": 34}) as send, \
+             patch.object(helper.time, "monotonic", return_value=1.0):
+            acks = port.set_applied_colors(stadium_same_color, deadline=5.0)
+            self.assertEqual(len(acks), 4)  # remove + new + 1 batch report (10 zones) + finish
+            self.assertEqual(send.call_count, 4)
+            # 1st: remove
+            self.assertEqual(send.call_args_list[0].args[0][:7], helper.control_packet(4)[:7])
+            # 2nd: new
+            self.assertEqual(send.call_args_list[1].args[0][:7], helper.control_packet(1)[:7])
+            # 3rd: batched stadium packet with all 10 zones
+            batch_report = send.call_args_list[2].args[0]
+            self.assertEqual(batch_report[:3], bytes((0, 3, 0x27)))
+            self.assertEqual(batch_report[3:6], bytes((255, 128, 64)))
+            self.assertEqual(batch_report[6:8], bytes((0, 10)))
+            self.assertEqual(batch_report[8:18], bytes(range(10, 20)))
+            # 4th: finish/play
+            self.assertEqual(send.call_args_list[3].args[0][:7], helper.control_packet(3)[:7])
+
+    def test_set_stream_frame_sends_color_packets_and_play_without_remove_or_new(self):
+        port = object.__new__(helper.ChassisPort)
+        port.fd = 123
+        stadium_distinct = [(z, (z * 10, 50, 100)) for z in range(10, 20)]
+        with patch.object(port, "send_control_output", return_value={"host_output_bytes": 34}) as send, \
+             patch.object(helper.time, "monotonic", return_value=1.0):
+            acks = port.set_stream_frame(stadium_distinct, deadline=5.0)
+            self.assertEqual(len(acks), 11)  # 10 color reports + 1 finish/play report (no remove/new)
+            self.assertEqual(send.call_count, 11)
+            # Ensure none of the reports are remove (opcode 4) or new (opcode 1)
+            for call in send.call_args_list[:10]:
+                report = call.args[0]
+                self.assertEqual(report[:3], bytes((0, 3, 0x27)))  # direct color packet
+            # Last report must be finish/play (opcode 3)
+            self.assertEqual(send.call_args_list[10].args[0][:7], helper.control_packet(3)[:7])

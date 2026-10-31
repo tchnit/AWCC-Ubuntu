@@ -34,7 +34,7 @@ def volatile_logo_morph_packets(zone=1, colors=LOGO_MORPH_COLORS):
     return (
         padded((0, 3, 0x21, 0, 4, 0xFF, 0xFF)),
         padded((0, 3, 0x21, 0, 1, 0xFF, 0xFF)),
-        padded((0, 3, 0x23, 1, 0, zone, 1)),
+        padded((0, 3, 0x23, 1, 0, 1, zone)),
         padded((0, 3, 0x24, *actions)),
         padded((0, 3, 0x21, 0, 3, 0xFF, 0xFF)),
     )

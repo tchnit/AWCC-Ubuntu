@@ -117,7 +117,8 @@ class HistoryPlot(Gtk.Widget):
             if plot_width < 500 * font_scale and index not in (0, 3, 6):
                 continue
             seconds = round(self.history.seconds * (1 - index / 6))
-            label = "Bây giờ" if index == 6 else f"{seconds} s"
+            is_vi = getattr(self, "language", "vi") == "vi"
+            label = ("Bây giờ" if is_vi else "Now") if index == 6 else f"{seconds} s"
             label_width = context.text_extents(label).width
             text(label, min(right - label_width, max(left, x - label_width / 2)), height - 6)
 
@@ -146,7 +147,8 @@ class HistoryPlot(Gtk.Widget):
                 context.fill()
         context.restore()
         if not values:
-            text("Đang thu thập mẫu…", left + 8, top + plot_height / 2)
+            is_vi = getattr(self, "language", "vi") == "vi"
+            text("Đang thu thập mẫu…" if is_vi else "Collecting samples…", left + 8, top + plot_height / 2)
         return surface
 
     def do_snapshot(self, snapshot):
@@ -162,6 +164,7 @@ class HistoryPlot(Gtk.Widget):
             _xft_dpi(),
             self.colors,
             self.history.seconds,
+            getattr(self, "language", "vi"),
         )
         # Scrolling snapshots the same plot repeatedly; rasterize only after data or style changes.
         if self._texture is None or self._texture_key != key:
@@ -197,6 +200,7 @@ class TimeSeriesChart(Gtk.Box):
         self.legend.set_row_spacing(6)
         self.append(self.legend)
         self.legend_labels = {}
+        self.language = "vi"
         self.refresh(False)
 
     def refresh(self, stale: bool) -> None:
@@ -208,6 +212,16 @@ class TimeSeriesChart(Gtk.Box):
             if label not in data:
                 self.legend.remove(self.legend_labels.pop(label).get_parent())
         descriptions = []
+        is_vi = getattr(self, "language", "vi") == "vi"
+        label_map = {
+            "Đang dùng": "Used",
+            "Tổng RAM": "Total RAM",
+            "Đang chạy": "Running",
+            "Tải CPU": "CPU Load",
+            "Xung CPU": "CPU Clock",
+            "Tải GPU": "GPU Load",
+            "Xung GPU": "GPU Clock",
+        }
         for index, label in enumerate(data):
             if label not in self.legend_labels:
                 widget = Gtk.Label(xalign=0, wrap=True, max_width_chars=28)
@@ -215,41 +229,74 @@ class TimeSeriesChart(Gtk.Box):
                 self.legend_labels[label] = widget
             value = latest.get(label) if not stale else None
             reading = f"{value:.1f}" if value is not None and group == "memory" else f"{value:.0f}" if value is not None else "—"
-            description = f"{label} · {reading} {unit}"
+            disp_label = label_map.get(label, label) if not is_vi else label
+            description = f"{disp_label} · {reading} {unit}"
             descriptions.append(description)
             marker = "━━"
             self.legend_labels[label].set_markup(
                 f'<span foreground="{self.plot.series_color(label, index)}">{marker}</span> {escape(description)}'
             )
+        desc_extra = (
+            ("Dữ liệu cũ" if is_vi else "Stale data")
+            if stale
+            else (f"{self.history.seconds} giây gần nhất; thiếu dữ liệu sẽ ngắt đoạn" if is_vi else f"Last {self.history.seconds} seconds; gaps indicate missing data")
+        )
         self.plot.update_property(
             [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],
-            [f"{self.title}. " + "; ".join(descriptions),
-             "Dữ liệu cũ" if stale else f"{self.history.seconds} giây gần nhất; thiếu dữ liệu sẽ ngắt đoạn"],
+            [f"{self.title}. " + "; ".join(descriptions), desc_extra],
         )
         self.plot._texture = None
         self.plot.queue_draw()
 
 
 class ResourceMonitor(Gtk.Box):
-    def __init__(self) -> None:
+    def __init__(self, language: str = "vi") -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.history = TelemetryHistory()
         self.charts = {}
+        self.language = language
         self.status_label = Gtk.Label(xalign=0, wrap=True)
         self.status_label.add_css_class("dim-label")
         self.append(self.status_label)
+        titles = {
+            "vi": {"cpu": "CPU", "memory": "Bộ nhớ RAM", "gpu": "GPU", "temperature": "Nhiệt độ"},
+            "en": {"cpu": "CPU", "memory": "RAM Memory", "gpu": "GPU", "temperature": "Temperature"},
+        }
         for name, title, unit, sources in SECTIONS:
-            chart = TimeSeriesChart(self.history, name, title, unit, sources)
+            c_title = titles.get(language, titles["vi"]).get(name, title)
+            chart = TimeSeriesChart(self.history, name, c_title, unit, sources)
+            chart.language = language
+            chart.plot.language = language
             self.charts[name] = chart
             self.append(chart)
         self.refresh(False)
 
+    def set_language(self, lang: str) -> None:
+        self.language = lang
+        titles = {
+            "vi": {"cpu": "CPU", "memory": "Bộ nhớ RAM", "gpu": "GPU", "temperature": "Nhiệt độ"},
+            "en": {"cpu": "CPU", "memory": "RAM Memory", "gpu": "GPU", "temperature": "Temperature"},
+        }
+        for name, chart in self.charts.items():
+            chart.language = lang
+            chart.plot.language = lang
+            chart.title = titles.get(lang, titles["vi"]).get(name, chart.title)
+        self.refresh(self.stale)
+
     def refresh(self, stale: bool) -> None:
         self.stale = stale
-        self.status_label.set_text(
-            "Dữ liệu cũ · chờ mẫu mới; lịch sử được giữ nguyên" if stale else
-            "Đang thu thập mẫu · giá trị thiếu sẽ hiện —" if not self.history.samples else
-            f"{self.history.seconds} giây gần nhất · xung theo % tối đa · khoảng trống là thiếu dữ liệu"
-        )
+        is_vi = getattr(self, "language", "vi") == "vi"
+        if is_vi:
+            self.status_label.set_text(
+                "Dữ liệu cũ · chờ mẫu mới; lịch sử được giữ nguyên" if stale else
+                "Đang thu thập mẫu · giá trị thiếu sẽ hiện —" if not self.history.samples else
+                f"{self.history.seconds} giây gần nhất · xung theo % tối đa · khoảng trống là thiếu dữ liệu"
+            )
+        else:
+            self.status_label.set_text(
+                "Stale data · awaiting fresh sample; history is preserved" if stale else
+                "Collecting samples · missing values show —" if not self.history.samples else
+                f"Last {self.history.seconds} seconds · clock as % of max · gaps indicate missing data"
+            )
         for chart in self.charts.values():
             chart.refresh(stale)

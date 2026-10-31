@@ -189,17 +189,29 @@ class DialGauge(Gtk.Box):
         self.detail_label.add_css_class("dim-label")
         self.append(self.detail_label)
 
-    def update(self, value, maximum, detail: str, stale: bool) -> None:
+    def update(self, value, maximum, detail: str, stale: bool, lang: str = "vi") -> None:
         value = value if valid(value) and not stale else None
         self.value_label.set_text(f"{value:.0f}" if value is not None else "—")
         self.ring.fraction = value / maximum if value is not None and valid(maximum) and maximum > 0 else None
         self.ring.set_speed(value)
-        detail = "Dữ liệu cũ" if stale else "Thiếu dữ liệu" if value is None else detail
+        is_vi = lang == "vi"
+        detail = (
+            ("Dữ liệu cũ" if is_vi else "Stale data")
+            if stale
+            else ("Thiếu dữ liệu" if is_vi else "Missing data")
+            if value is None
+            else detail
+        )
         self.detail_label.set_text(detail)
         description = f"{self.title}: {self.value_label.get_text()} {self.unit}. {detail}"
         self.update_property([Gtk.AccessibleProperty.LABEL], [description])
         if self.ring.segmented:
-            description += " Vòng xoay nhanh/chậm theo RPM; tốc độ hiển thị đã được giảm để dễ nhìn."
+            desc_extra = (
+                " Vòng xoay nhanh/chậm theo RPM; tốc độ hiển thị đã được giảm để dễ nhìn."
+                if is_vi
+                else " Ring rotates according to RPM; visual speed scaled for readability."
+            )
+            description += desc_extra
         self.set_tooltip_text(description)
         self.ring.queue_draw()
 
@@ -208,6 +220,7 @@ class GaugePanel(Gtk.FlowBox):
     def __init__(self, resource_mode: bool = False) -> None:
         super().__init__(selection_mode=Gtk.SelectionMode.NONE)
         self.resource_mode = resource_mode
+        self.language = "vi"
         self.color = (.50, .53, 1)
         self.animations_enabled = True
         self.gauges = {}
@@ -221,26 +234,31 @@ class GaugePanel(Gtk.FlowBox):
 
     def refresh(self, state: SystemSnapshot, stale: bool, resources: ResourceMetrics | None = None) -> None:
         entries = []
+        is_vi = getattr(self, "language", "vi") == "vi"
         if self.resource_mode:
             resources = resources or ResourceMetrics()
             ram = frequency_percent(resources.ram_used_bytes, resources.ram_total_bytes)
-            for label, value, detail in (
-                ("CPU", resources.cpu_percent, "Tải toàn CPU"),
-                ("iGPU", resources.igpu_percent, "Intel · tiến trình đọc được"),
-                ("GPU", resources.gpu_percent, "NVIDIA · GPU rời"),
-                ("RAM", ram, "Bộ nhớ đang dùng"),
-            ):
+            res_details = (
+                ("CPU", resources.cpu_percent, "Tải toàn CPU" if is_vi else "All-core CPU load"),
+                ("iGPU", resources.igpu_percent, "Intel · tiến trình đọc được" if is_vi else "Intel · readable processes"),
+                ("GPU", resources.gpu_percent, "NVIDIA · GPU rời" if is_vi else "NVIDIA · discrete GPU"),
+                ("RAM", ram, "Bộ nhớ đang dùng" if is_vi else "Memory in use"),
+            )
+            for label, value, detail in res_details:
                 value = value if valid(value) and value <= 100 else None
                 entries.append((("usage", label), label, "%", False, value, 100, detail))
         provider = "AWCC" if state.awcc_fans else "dell_smm"
         for fan in ((state.awcc_fans or state.fans) if not self.resource_mode else ()):
             maximum = getattr(fan, "max_rpm", None)
-            detail = f"{provider} · kênh {fan.channel}"
+            detail = f"{provider} · {'kênh' if is_vi else 'channel'} {fan.channel}"
             if valid(maximum) and maximum > 0 and valid(fan.rpm):
-                detail += f" · {fan.rpm / maximum * 100:.0f}% mốc tham chiếu"
+                detail += f" · {fan.rpm / maximum * 100:.0f}% {'mốc tham chiếu' if is_vi else 'of reference'}"
             else:
-                detail += " · thiếu mốc RPM"
-            entries.append(((provider, fan.channel), f"{fan.label} {fan.channel}", "RPM", True,
+                detail += f" · {'thiếu mốc RPM' if is_vi else 'reference RPM missing'}"
+            fan_label = fan.label
+            if not is_vi and "Quạt" in fan_label:
+                fan_label = fan_label.replace("Quạt", "Fan")
+            entries.append(((provider, fan.channel), f"{fan_label} {fan.channel}", "RPM", True,
                             fan.rpm, maximum, detail))
         self.set_visible(bool(entries))
         keys = {entry[0] for entry in entries}
@@ -262,4 +280,4 @@ class GaugePanel(Gtk.FlowBox):
             gauge.heading.set_text(title)
             gauge.ring.color = self.color
             gauge.ring.animations_enabled = self.animations_enabled
-            gauge.update(value, maximum, detail, stale)
+            gauge.update(value, maximum, detail, stale, lang=getattr(self, "language", "vi"))
