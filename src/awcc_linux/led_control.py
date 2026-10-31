@@ -312,6 +312,16 @@ class LedControlClient:
     def request_effect(self, zone, effect, color, color_b=None, tempo=100, callback=None):
         if self.closed or self.busy:
             return False
+        if zone == "keyboard":
+            reason = self.unavailable_reason("keyboard")
+            if reason:
+                if callback:
+                    callback(ClientResult(False, reason))
+                return False
+            from .keyboard_led_helper import VERIFIED_IDS
+            colors = [[led_id, *color] for led_id in VERIFIED_IDS]
+            return self.request("keyboard", colors, callback)
+
         reason = self.unavailable_reason("chassis")
         if reason:
             if callback:

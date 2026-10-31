@@ -117,6 +117,20 @@ class LedControlClientTests(unittest.TestCase):
             session.stop()
             self.assertFalse(session.is_active())
 
+    def test_request_effect_supports_keyboard_via_frame_dispatch(self):
+        from unittest.mock import Mock, patch
+        client = LedControlClient()
+        client.request = Mock(return_value=True)
+
+        # Calling request_effect with zone="keyboard" routes to client.request("keyboard", colors)
+        res = client.request_effect("keyboard", "breathing", (128, 0, 255))
+        self.assertTrue(res)
+        client.request.assert_called_once()
+        target, colors, _cb = client.request.call_args[0]
+        self.assertEqual(target, "keyboard")
+        self.assertEqual(len(colors), len(VERIFIED_IDS))
+        self.assertEqual(colors[0], [VERIFIED_IDS[0], 128, 0, 255])
+
 
 if __name__ == "__main__":
     unittest.main()

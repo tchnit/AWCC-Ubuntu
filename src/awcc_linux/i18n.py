@@ -610,6 +610,12 @@ MESSAGE_MAP_EN: dict[str, str] = {
         "Cancel",
     "Bắt đầu phiên":
         "Start Session",
+    "Bàn phím (Mặt trước - Toàn bộ 84 phím)":
+        "Keyboard (Front Deck - All 84 Keys)",
+    "Nạp vào Bàn phím":
+        "Flash to Keyboard",
+    "Đang nạp màu vào Bàn phím…":
+        "Flashing colors to Keyboard…",
 }
 
 

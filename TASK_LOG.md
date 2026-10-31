@@ -2077,3 +2077,19 @@ helper.
        - All dynamic state update calls routed through `self._t(...)` to prevent Vietnamese overwrite during runtime events.
      - Relaunched active GUI daemon on `DISPLAY=:1`.
      - Fan control gate strictly closed (`fan-control-verified.json` absent). Volatile slot writes confined to `0xFFFF`.
+
+- 2026-10-31: Hardware Lighting Zone Expansion - Keyboard Addition:
+  1. Expansion of Hardware Lighting Zones:
+     - Extended `HARDWARE_ZONES` with `("Bàn phím (Mặt trước - Toàn bộ 84 phím)", "keyboard")` and `HARDWARE_ZONES_EN` with `("Keyboard (Front Deck - All 84 Keys)", "keyboard")` at index 3 in `led_page.py`.
+     - Synchronized region button selection and hardware zone dropdown: switching to "Bàn phím" automatically sets `hw_zone_combo` to index 3, and dynamically changes the hardware flash button label to `"Nạp vào Bàn phím"` (in Vietnamese) or `"Flash to Keyboard"` (in English).
+     - Separated dropdown label updates into `_sync_hardware_control` to eliminate circular selection resets when changing zones.
+     - Extended `LedControlClient.request_effect` in `led_control.py` to support `zone == "keyboard"` by validating `unavailable_reason("keyboard")`, mapping all 84 verified keys via `VERIFIED_IDS`, and dispatching via `request("keyboard", colors, callback)`.
+     - Added Vietnamese/English translations in `i18n.py` for all keyboard hardware zone labels, flash action button, and in-flight flash status messages.
+  2. Verification & Safety:
+     - Added `test_keyboard_hardware_zone_selection_and_flash_dispatch` in `tests/test_led_page.py`.
+     - Added `test_request_effect_supports_keyboard_via_frame_dispatch` in `tests/test_led_control.py`.
+     - Executed full no-write regression test suite: **654/654 tests passed in 56.088s** (`Ran 654 tests in 56.088s - OK`).
+     - Rebuilt and reinstalled desktop package via `./tools/install-desktop.sh`.
+     - Relaunched active GUI daemon on `DISPLAY=:1`.
+     - Fan control gate strictly closed (`fan-control-verified.json` absent). Privileged helper and safety policies strictly preserved.
+

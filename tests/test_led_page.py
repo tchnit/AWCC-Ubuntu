@@ -664,3 +664,51 @@ class LedPageTests(unittest.TestCase):
 
         ctrls17 = [btn17.observe_controllers().get_item(i) for i in range(btn17.observe_controllers().get_n_items())]
         self.assertTrue(any(c.get_name() == "stadium_arc_hitbox" for c in ctrls17))
+
+    def test_keyboard_hardware_zone_selection_and_flash_dispatch(self):
+        class FakeClient:
+            def __init__(self):
+                self.busy = False
+                self.closed = False
+                self.calls = []
+
+            def unavailable_reason(self, _target):
+                return None
+
+            def request(self, target, colors, callback):
+                self.calls.append(("request", target, colors))
+                return True
+
+            def request_effect(self, zone, eff, c, cb, tempo, callback):
+                self.calls.append(("request_effect", zone, eff, c, cb, tempo))
+                return True
+
+            def close(self):
+                self.closed = True
+
+        client = FakeClient()
+        page = LedPage(self.store, client)
+
+        # 4 zones in hardware zone model
+        self.assertEqual(page.hw_zone_model.get_n_items(), 4)
+        self.assertIn("Bàn phím", page.hw_zone_model.get_string(3))
+
+        # Switching to keyboard region sets hw_zone_combo to 3
+        page.region_buttons["keyboard"].set_active(True)
+        self.assertEqual(page.hw_zone_combo.get_selected(), 3)
+        self.assertEqual(page.effect_button.get_label(), "Nạp vào Bàn phím")
+
+        # Emitting click on effect_button dispatches request to keyboard with 84 keys
+        page.effect_button.emit("clicked")
+        self.assertEqual(len(client.calls), 1)
+        action, zone, eff, color, color_b, tempo = client.calls[0]
+        self.assertEqual(action, "request_effect")
+        self.assertEqual(zone, "keyboard")
+
+        # In English, model has English label
+        page.set_language("en")
+        self.assertEqual(page.hw_zone_model.get_n_items(), 4)
+        self.assertIn("Keyboard", page.hw_zone_model.get_string(3))
+        self.assertEqual(page.effect_button.get_label(), "Flash to Keyboard")
+
+        page.close()

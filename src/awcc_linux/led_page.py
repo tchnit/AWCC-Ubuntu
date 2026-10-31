@@ -77,12 +77,14 @@ HARDWARE_ZONES = (
     ("Logo Alien (Mặt sau laptop - Zone 1)", 1),
     ("Nút nguồn Alien (Mặt trước - Zone 0)", 0),
     ("Dải đèn viền Stadium (Mặt sau - Toàn bộ 10 LED)", "stadium"),
+    ("Bàn phím (Mặt trước - Toàn bộ 84 phím)", "keyboard"),
 )
 
 HARDWARE_ZONES_EN = (
     ("Alien Logo (Rear Lid - Zone 1)", 1),
     ("Power Button (Front Deck - Zone 0)", 0),
     ("Stadium Ring (Rear - 10 LEDs)", "stadium"),
+    ("Keyboard (Front Deck - All 84 Keys)", "keyboard"),
 )
 
 HARDWARE_TEMPOS = (
@@ -1102,6 +1104,15 @@ class LedPage(Gtk.Box):
     def _region_changed(self, button, region):
         if button.get_active():
             self.region = region
+            if hasattr(self, "hw_zone_combo"):
+                if region == "power":
+                    self.hw_zone_combo.set_selected(1)
+                elif region == "lid":
+                    self.hw_zone_combo.set_selected(0)
+                elif region == "stadium":
+                    self.hw_zone_combo.set_selected(2)
+                elif region == "keyboard":
+                    self.hw_zone_combo.set_selected(3)
             if self.zone_buttons:
                 self.select_region()
             if hasattr(self, "hardware_button"):
@@ -1224,13 +1235,6 @@ class LedPage(Gtk.Box):
                     prefix = "Live streaming" if streaming else "Simulating"
                     self.anim_status.set_text(f"{prefix} ({lbl}): {eff_name} (20 FPS)")
 
-        if hasattr(self, "hw_zone_combo"):
-            if reg == "power":
-                self.hw_zone_combo.set_selected(1)
-            elif reg == "lid":
-                self.hw_zone_combo.set_selected(0)
-            elif reg == "stadium":
-                self.hw_zone_combo.set_selected(2)
 
         if hasattr(self, "effect_button"):
             if reg == "power":
@@ -1242,7 +1246,17 @@ class LedPage(Gtk.Box):
             elif reg == "stadium":
                 self.effect_button.set_label("Nạp vào Stadium" if is_vi else "Flash to Stadium Ring")
             else:
-                self.effect_button.set_label("Nạp toàn bộ máy" if is_vi else "Flash to Entire System")
+                zone_idx = self.hw_zone_combo.get_selected() if hasattr(self, "hw_zone_combo") else 0
+                if zone_idx == 0:
+                    self.effect_button.set_label("Nạp vào Logo Alien" if is_vi else "Flash to Alien Logo")
+                elif zone_idx == 1:
+                    self.effect_button.set_label("Nạp vào Nút nguồn" if is_vi else "Flash to Power Button")
+                elif zone_idx == 2:
+                    self.effect_button.set_label("Nạp vào Stadium" if is_vi else "Flash to Stadium Ring")
+                elif zone_idx == 3:
+                    self.effect_button.set_label("Nạp vào Bàn phím" if is_vi else "Flash to Keyboard")
+                else:
+                    self.effect_button.set_label("Nạp toàn bộ máy" if is_vi else "Flash to Entire System")
 
     def _all_hardware_frames(self):
         colors = self.colors
@@ -1347,7 +1361,13 @@ class LedPage(Gtk.Box):
                 )
             )
 
-        can_effect = (ch_reason is None)
+        zone_idx = self.hw_zone_combo.get_selected() if hasattr(self, "hw_zone_combo") else 0
+        target_zone = self.region if self.region != "all" else (
+            HARDWARE_ZONES[zone_idx][1] if 0 <= zone_idx < len(HARDWARE_ZONES) else 1
+        )
+        is_kb = (target_zone == "keyboard")
+        can_effect = (kb_reason is None if is_kb else ch_reason is None)
+        active_reason = kb_reason if is_kb else ch_reason
         if hasattr(self, "effect_button"):
             self.effect_button.set_sensitive(can_effect)
             hw_idx = self.hw_effect_combo.get_selected() if hasattr(self, "hw_effect_combo") else 0
@@ -1355,11 +1375,11 @@ class LedPage(Gtk.Box):
             names = HARDWARE_EFFECT_NAMES if is_vi else HARDWARE_EFFECT_NAMES_EN
             eff_label = names[hw_idx] if 0 <= hw_idx < len(names) else ("Hiệu ứng phần cứng" if is_vi else "Hardware Effect")
             effect_tip = (
-                self._t(ch_reason) if ch_reason
+                self._t(active_reason) if active_reason
                 else (
-                    f"Nạp hiệu ứng {eff_label} chạy độc lập trên chip x17 R1 (0% CPU)."
+                    f"Nạp vào {self._region_label()} chạy độc lập (0% CPU)."
                     if is_vi else
-                    f"Flash {eff_label} effect to run independently on x17 R1 chip (0% CPU)."
+                    f"Flash to {self._region_label()} to run independently (0% CPU)."
                 )
             )
             self.effect_button.set_tooltip_text(effect_tip)
@@ -1405,8 +1425,10 @@ class LedPage(Gtk.Box):
                 zone = 1
             elif self.region == "stadium":
                 zone = "stadium"
-            else:
+            elif self.region == "all":
                 zone = HARDWARE_ZONES[zone_idx][1] if 0 <= zone_idx < len(HARDWARE_ZONES) else 1
+            else:
+                zone = HARDWARE_ZONES[zone_idx][1] if 0 <= zone_idx < len(HARDWARE_ZONES) else "keyboard"
             eff_title = HARDWARE_EFFECT_NAMES[hw_idx]
         else:
             if self._anim_effect_idx == 0:
@@ -1431,6 +1453,8 @@ class LedPage(Gtk.Box):
                 zone = 0
             elif self.region == "stadium":
                 zone = "stadium"
+            elif self.region == "lid":
+                zone = 1
             else:
                 zone = 1
             eff_title = self.effect_model.get_string(self._anim_effect_idx) if hasattr(self, "effect_model") else effect_type
@@ -1439,6 +1463,8 @@ class LedPage(Gtk.Box):
             color_key = "power"
         elif zone == "stadium":
             color_key = "stadium-10"
+        elif zone == "keyboard":
+            color_key = "key-0-0"
         else:
             color_key = "lid"
         val, bri = self.colors.get(color_key, ("#8D8BFF", 80))
@@ -1461,7 +1487,7 @@ class LedPage(Gtk.Box):
         if hasattr(self, "anim_sync_button"):
             self.anim_sync_button.set_sensitive(False)
 
-        msg = f"Đang nạp hiệu ứng {eff_title} vào chip phần cứng…"
+        msg = f"Đang nạp hiệu ứng {eff_title} vào chip phần cứng…" if zone != "keyboard" else "Đang nạp màu vào Bàn phím…"
         self.hardware_status.set_text(self._t(msg))
         if hasattr(self, "hw_effect_status"):
             self.hw_effect_status.set_text(self._t(msg))
@@ -1947,6 +1973,7 @@ class LedPage(Gtk.Box):
         self._sync_hardware_control()
 
     def _hw_zone_changed(self, combo, _param):
+        self._sync_region_effects_ui()
         self._sync_hardware_control()
 
     def _hw_tempo_changed(self, combo, _param):
