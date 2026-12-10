@@ -15,6 +15,7 @@ from awcc_linux.led_effects import (
     build_breathing_packets,
     build_spectrum_packets,
     build_pulse_packets,
+    build_composite_session_packets,
 )
 
 
@@ -169,6 +170,31 @@ class LedEffectsTests(unittest.TestCase):
             self.assertEqual(z_select[5], 1)  # loop_flag = 1
             self.assertEqual(z_select[6], z)  # zone = z
             self.assertEqual(z_action[5], 0xDC)  # Breathe opcode
+
+    def test_build_composite_session_combines_multiple_effects_and_static_colors(self):
+        reports = build_composite_session_packets(
+            effects=[
+                {"zone": 1, "effect": "morph", "color": (255, 0, 0), "color_b": (0, 255, 255), "tempo": 80},
+                {"zone": "stadium", "effect": "rainbow", "tempo": 60},
+            ],
+            static_colors=[(0, (10, 20, 30))],
+        )
+        # remove + new + 1 static (zone 0) + 2*(1 logo + 10 stadium) + play = 26 reports
+        self.assertEqual(len(reports), 26)
+        self.assertEqual(reports[0][:7], bytes((0, 3, 0x21, 0, 4, 0xFF, 0xFF)))
+        self.assertEqual(reports[1][:7], bytes((0, 3, 0x21, 0, 1, 0xFF, 0xFF)))
+        self.assertEqual(reports[2][:9], bytes((0, 3, 0x27, 10, 20, 30, 0, 1, 0)))
+        self.assertEqual(reports[3][:7], bytes((0, 3, 0x23, 1, 0, 1, 1)))
+        self.assertEqual(reports[4][5], 0xCF)
+        self.assertEqual(reports[5][:7], bytes((0, 3, 0x23, 1, 0, 1, 10)))
+        self.assertEqual(reports[-1][:7], bytes((0, 3, 0x21, 0, 3, 0xFF, 0xFF)))
+
+        # Duplicate / overlapping zones must be rejected
+        with self.assertRaises(ValueError):
+            build_composite_session_packets(
+                effects=[{"zone": 1, "effect": "pulse", "color": (255, 0, 0)}],
+                static_colors=[(1, (0, 255, 0))],
+            )
 
 
 

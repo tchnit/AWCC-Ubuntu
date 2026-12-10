@@ -1,6 +1,7 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -I
 import sys
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, "/usr/lib/alienware-control-center")
 
 from awcc_linux.profile_helper import main

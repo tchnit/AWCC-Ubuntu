@@ -152,7 +152,247 @@
       "acceptance": "A future AI can distinguish observed hardware facts from transport evidence and unverified hypotheses, locate the canonical source/tests, and see that no new hardware write occurred.",
       "status": "completed",
       "result": "Created docs/AI_HANDOFF_LED_2026-10-30.md as the canonical short handoff, linked it from PROJECT_STATUS.md, and logged the decision in TASK_LOG.md. It records exact verified mappings, evidence labels, native Morph bytes/command references, current installed/source hashes, safety boundaries, and unresolved items. Agy was invoked for read-only structure review, but its response was not captured as a valid exit-0/status-SUCCESS result, so no Agy conclusion was accepted. Codex independently verified the document and links. Only read-only state checks were performed; no HID device was opened and no LED report was sent."
+    },
+    {
+      "id": 19,
+      "goal": "Harden the source-only LED helper command boundaries and their mock regression tests without a hardware or installation action.",
+      "tools": ["Agy scoped implementation", "Codex diff review", "focused unittest", "full no-write suite"],
+      "acceptance": "No test/trial command remains exposed by a privileged production CLI; JSONL input is bounded; chassis zone validation rejects malformed subsets; all relevant mock tests and the required no-write suite pass; no HID node is opened or written.",
+      "status": "completed",
+      "result": "Agy was invoked with a source-and-test-only prompt but returned no usable response or diff after its five-minute print timeout, so no Agy conclusion was accepted. Codex implemented and reviewed the minimal source changes: privileged CLI allowlists now expose only check/apply/stream production paths; JSONL stream lines are bounded (keyboard 16,384 bytes; chassis 4,096 bytes); effect and chassis-stream payloads require an exact reviewed region. Focused LED/helper tests passed 56/56 and the required full no-write suite passed 650/650 in 46.905 seconds. After separately approving installation, the operator ran both installers, creating backups /var/backups/awcc-led-helper.pYzb1E and /var/backups/awcc-keyboard-led-helper.hohjm6. Codex read-only verification confirmed installed/source hashes match and installed modules/wrappers are root:root 0644/0755. No helper invocation, HID open, or hardware report occurred."
+    },
+    {
+      "id": 20,
+      "goal": "Correct LED client/UI effect and live-stream state behavior with source-only tests and no hardware action.",
+      "tools": ["Agy scoped implementation", "Codex diff review", "focused unittest", "full no-write suite"],
+      "acceptance": "Stadium effect acknowledgements parse correctly; keyboard is not presented as a native autonomous effect; streaming remains region-scoped and reports send/process failures; chassis dependencies are accurately checked; focused and full no-write tests pass without any privileged or hardware action.",
+      "status": "completed",
+      "result": "Reviewed the resulting source changes: Stadium effects accept the exact [10..19] zone list only with 23 acknowledgements; keyboard is removed from autonomous hardware effects and request_effect rejects it without dispatching a frame; stream start/send are selected-region scoped and send failure turns the switch off; chassis availability now requires led_effects.py. The two duplicate stream sessions were safely collapsed to a private base while preserving the public classes and commands. Focused LED/UI tests passed 33/33 and the required full no-write suite passed 650/650 in 46.439 seconds. No installer, pkexec invocation, HID open, or hardware report occurred."
+    },
+    {
+      "id": 21,
+      "goal": "Diagnose and repair the local Agy delegation bridge without changing system software or project hardware behavior.",
+      "tools": ["agy --help", "agy --mode accept-edits no-op", "tools/codex-to-agy.sh", "apply_patch"],
+      "acceptance": "The bridge avoids the account-rejected auto mode and returns a successful structured no-op response within its configured timeout.",
+      "status": "completed",
+      "result": "agy 1.5.0 advertises auto but this account rejects it and falls back to default mode, causing delegated prompts to outlive print-timeout. Verified accept-edits with a no-op JSON prompt (status SUCCESS, MODE_OK). Updated the bridge to map requested auto to accept-edits and verified the bridge with BRIDGE_OK (status SUCCESS, 3.47 seconds). No installer, configuration outside the workspace, privileged command, HID open, or hardware write occurred."
+    },
+    {
+      "id": 22,
+      "goal": "Bring current-state documentation and tracking in line with the completed LED helper/UI hardening without altering hardware behavior.",
+      "tools": ["documentation review", "apply_patch", "full no-write suite"],
+      "acceptance": "README and PROJECT_STATUS distinguish current facts from dated history; plan/task log record current test evidence; no dependencies, hardware protocol, fan gate, or installation state change.",
+      "status": "completed",
+      "result": "Updated README and PROJECT_STATUS current snapshots to state 84 photo-mapped BABC LEDs with Space unlit, 10 Stadium zones 10..19, the closed fan gate, and the current 650/650 no-write evidence. Corrected historical discovery wording so it does not contradict the current mapping. Kept historical phase reports intact. The duplicate stream sessions were already consolidated in step 20; no further refactor was needed. The full required no-write suite passed 650/650 in 46.431 seconds; no installer, pkexec, HID open, or hardware report occurred."
+    },
+    {
+      "id": 23,
+      "goal": "Restore the previous profile helper payload if installation or its post-check fails.",
+      "tools": ["apply_patch", "isolated simulated installer tests", "full no-write suite"],
+      "acceptance": "A partial installation or failed check restores previous target files, removes newly created targets, preserves unrelated files and fan gate, and reports incomplete rollback; no system installation or hardware write is performed.",
+      "status": "completed",
+      "result": "The installer keeps the existing full backup and adds indexed backups with a target list and rollback on failure or termination. Both simulated failure tests passed; the full no-write suite passed 653/653 in 31.057 seconds. The operator subsequently ran an approved system rollback test: intentionally failed post-check restored 46 checked targets; backup /var/backups/awcc-helper.SAlmmI. No hardware write was performed."
+    },
+    {
+      "id": 24,
+      "goal": "Add an explicitly approved LED stream readiness handshake and report helper failures without premature live status.",
+      "tools": ["source review", "apply_patch", "mock LED tests", "full no-write suite"],
+      "acceptance": "UI waits for selected helpers to report ready and detects exit; no automatic frame is sent on errors; no hardware operation occurs during tests.",
+      "status": "completed",
+      "result": "Implemented typed ready events, asynchronous handshake and a 30-second connection limit; propagated frame transport failures. Focused LED suite passed 93/93. One full run failed a GTK focus test; the isolated test and the second full run passed, the latter 657/657 in 29.765 seconds. After separate approval both LED helpers and the user desktop were installed (all exit 0), with backups /var/backups/awcc-led-helper.rrcLWL and /var/backups/awcc-keyboard-led-helper.v9USSy. Installed LED modules match source; no HID or LED report was sent during deployment. Hardware streaming remains untested."
+    },
+    {
+      "id": 25,
+      "goal": "Assess and implement safe kernel 7.0.0-42 compatibility without bypassing hardware safety gates.",
+      "tools": ["read-only system and kernel-module inspection", "Agy read-only review", "source and mock tests"],
+      "acceptance": "Installed/current machine facts and unsupported reasons are accurate; compatibility is claimed only for paths backed by appropriate evidence; fan production and recovery guards remain intact; tests require no hardware writes.",
+      "status": "in_progress",
+      "result": "On 7.0.0-42, both LED descriptor hashes match historical evidence, but usbhid and dell_smm_hwmon srcversion differ from 7.0.0-38; fan experimental core hash is also unverified. Added source-only unavailable reasons and disabled incompatible LED streaming without changing privileged guards. Prepared a separate fixed one-frame cyan logo research candidate, not run. Full no-write suite passed 665/665 in 36.254 seconds, exit 0. Agy read-only request timed out without usable output. Hardware compatibility and deployment remain unverified."
+    },
+    {
+      "id": 26,
+      "goal": "Reinstall the previously used 7.0.0-38 kernel without removing the current kernel.",
+      "tools": ["read-only APT and GRUB inspection", "APT simulation", "authorized package install", "read-only post-install checks"],
+      "acceptance": "Requested image and modules are installed with initramfs and GRUB entry; the current 7.0.0-43 image remains available; no reboot is performed.",
+      "status": "completed",
+      "result": "APT simulation and installation installed four packages and removed none; the authorized pkexec apt-get command exited 0. Kernel 7.0.0-38 image, modules, initramfs and GRUB entry exist; DKMS reports NVIDIA and acpi-call installed. Kernel 7.0.0-43 remains installed and running. Boot and hardware functionality on 7.0.0-38 have not been verified."
+    },
+    {
+      "id": 27,
+      "goal": "Assess compatibility of application functions with kernel 7.0.0-43 without weakening safety gates.",
+      "tools": ["workspace backup", "read-only kernel and device inspection", "source review", "no-write tests"],
+      "acceptance": "Preserve existing changes and fan gate; only claim hardware compatibility after separately authorized device-specific verification; record any remaining blockers.",
+      "status": "in_progress",
+      "result": "Workspace archive and tracked diff saved in /home/merlin/awcc-workspace-backup-20261126-qEAdba. On 7.0.0-43, both LED descriptors match their source pins, but usbhid and dell_smm_hwmon srcversions differ from 7.0.0-38. LED and Max Speed remain kernel-gated; production fan verification is absent and the experimental core does not match its measured pin. Full no-write suite: 665 tests passed, exit 0. Hardware compatibility remains unverified; no gate, installed software, or hardware state was changed."
+    },
+    {
+      "id": 28,
+      "goal": "Prepare a fixed single-channel SMM fan trial for kernel 7.0.0-43, without executing hardware writes.",
+      "tools": ["existing guarded research runner", "mock tests", "full no-write suite"],
+      "acceptance": "One explicit kernel-43 token permits only fan 1 PWM192 once with a nominal 10-second observation and existing recovery, watchdog, hardware identity and thermal guards; other trials remain kernel-38 only; no hardware trial without separate explicit authorization.",
+      "status": "completed",
+      "result": "Added a kernel-43-only explicit token to the existing research runner, preserving legacy kernel guards and using the current installed monitoring payload and driver srcversion pins. Focused tests passed 21/21; final full no-write suite passed 666/666 in 48.223s, exit 0. No hardware write, installation or production gate change; real trial not executed."
+    },
+    {
+      "id": 29,
+      "goal": "Apply the operator-requested CPU temperature ceiling to the kernel-43 research trial only.",
+      "tools": ["source review", "mock boundary tests", "full no-write suite", "read-only preflight"],
+      "acceptance": "CPU must be below 80°C on the kernel-43 trial; other sensors and kernel-38 limits remain below 70°C, existing rise and recovery checks remain, and no hardware write occurs.",
+      "status": "completed",
+      "result": "Focused tests passed 22/22; full no-write suite passed 667/667 in 51.336 seconds, exit 0. Read-only preflight rejected CPU 89°C. The operator-requested 80°C ceiling is not hardware-validated; no trial or installer was run at this stage."
+    },
+    {
+      "id": 30,
+      "goal": "Run the explicitly approved kernel-43 single-fan SMM trial and verify restoration.",
+      "tools": ["read-only preflight", "guarded research runner", "independent read-only observations"],
+      "acceptance": "One PWM192 write to channel 1, safe monitored observation, successful owner and guardian recovery checks, and independent post-exit inspection; no production gate change.",
+      "status": "in_progress",
+      "result": "Initial trial exited 1 after thermal guard and incomplete recovery verification. A later approved normal-stop trial exited 0 with restored=true and no test error; fan 1 rose from 5000 to 6500–6600 RPM and later returned to 5000 RPM, with independent auto and zero-boost observations. Root audit /run/awcc-smm-pwm192.n9ovqpz3/audit.jsonl. Failure-mode watchdog and production remain unverified; no fan gate changed."
+    },
+    {
+      "id": 31,
+      "goal": "Prepare separate bounded kernel-43 trials for all four SMM fan channels.",
+      "tools": ["existing research runner", "mock tests", "full no-write suite"],
+      "acceptance": "Each explicit token permits only its one channel and PWM192; the original watchdog, recovery and thermal guards remain; real writes require approval of the exact sequential procedure.",
+      "status": "in_progress",
+      "result": "Prepared separate exact tokens for channels 1–4; focused suite passed 23/23. Two earlier full no-write runs and an isolated run failed the same GTK keyboard-focus test; the later 669-test no-write run passed. Cause of earlier focus failures remains unknown. No four-channel hardware write or installer run."
+    },
+    {
+      "id": 32,
+      "goal": "Prepare a separate bounded kernel-44 SMM fan research path without hardware writes.",
+      "tools": ["file backup", "source review", "mock tests", "full no-write suite", "read-only preflight"],
+      "acceptance": "Exact kernel-44 tokens target one selected channel with the original watchdog, recovery and safety guards; kernel-43 and older paths retain their behavior; no hardware write or production gate change.",
+      "status": "completed",
+      "result": "Backed up affected files to /home/merlin/awcc-k44-prep-20261201-uv0wkt. Added separate kernel-44 tokens for channels 1–4, initially retaining a below-70°C limit for every temperature on -44. Focused tests passed 24/24; full no-write suite passed 669/669 in 32.451s, exit 0. A read-only kernel-44 preflight passed with CPU 59°C; no hardware write or installer was run. See step 33 for the later operator-requested threshold change."
+    },
+    {
+      "id": 33,
+      "goal": "Apply the operator-requested below-80°C CPU ceiling to the kernel-44 research trial only.",
+      "tools": ["file backup", "mock boundary tests", "full no-write suite"],
+      "acceptance": "CPU must be below 80°C; all other sensors and legacy kernel-38 limits stay below 70°C; the 10°C rise guard, watchdog and recovery remain unchanged; no hardware writes.",
+      "status": "completed",
+      "result": "Backup /home/merlin/awcc-k44-threshold-20261201-9ONwY3. Focused tests passed 24/24; full no-write suite passed 669/669 in 38.475s, exit 0. Threshold is operator-selected and not hardware-validated; no trial, installer or production gate change occurred at this step."
+    },
+    {
+      "id": 34,
+      "goal": "Run individually bounded PWM192 trials for SMM channels 1–4 on kernel 7.0.0-44 and check normal-stop restoration.",
+      "tools": ["guarded research runner", "read-only preflight and postchecks", "root audit review"],
+      "acceptance": "For each channel, exactly one PWM192 command and normal BIOS-auto restoration are recorded, runner exits 0, independent samples confirm auto and zero boost, and no production gate is opened.",
+      "status": "completed",
+      "result": "The separately approved fan-1 trial and subsequent operator-requested individual trials of channels 2–4 each exited 0 with restored=true and no test error. Root audits show exactly one PWM192 and two auto requests per selected channel. Target pretrial to observed single-phase maximum RPM: 1 5000→6600, 2 3000→4900, 3 5000→6700, 4 3000→3600. Independent postchecks confirmed SMM enables all 2, AWCC boosts 0 and RPM back near baseline. These normal-stop, short-term tests do not validate production, sustained/manual control, independent channel attribution under varying load, or watchdog failure."
+    },
+    {
+      "id": 35,
+      "goal": "Inventory current machine and installed helpers, back up workspace and relevant installation, and run the full no-write suite.",
+      "tools": ["read-only system inspection", "archive and restore-check", "full no-write suite"],
+      "acceptance": "Record current causes and installed/source differences; verify backup completeness and recovery instructions; report actual test results without any system installation or hardware write.",
+      "status": "completed",
+      "result": "Kernel -44 on x17 R1/BIOS 1.27.0. Installed desktop LED/Max Speed clients differ from workspace and report available while installed privileged helpers reject non--38; inspected root helper modules match workspace. Fan production remains unverified and experimental core does not match its pin. Full workspace and root installation archives at /home/merlin/awcc-phase1-20261201-4M8bRO were listed, hashed, and sample-extracted; first incomplete installed archive explicitly labeled. Full no-write suite passed 669/669 in 32.851s, exit 0. See docs/PHASE1_INVENTORY_2026-12-01.md for limitations and staging commands. No hardware write or installation."
+    },
+    {
+      "id": 36,
+      "goal": "Prepare and validate a narrowly scoped LED compatibility trial on kernel 7.0.0-44, then establish evidence before considering production changes.",
+      "tools": ["existing isolated research runner", "sysfs-only preflight", "mock LED tests", "full no-write suite"],
+      "acceptance": "Preserve production helper kernel and machine gates, require a distinct exact kernel-44 confirmation and reviewed controller/descriptor, perform no real write without a separately approved report count and recovery scope, and distinguish transport from visual evidence.",
+      "status": "in_progress",
+      "result": "Extended the existing kernel-42 research runner with separate kernel-44 fixed logo tokens, without changing production helpers. The cyan session exited 0 but had no separate visual confirmation. A later explicitly approved red session exited 0, zones=[1], ack_count=4, and the operator confirmed visually that the logo changed color; this establishes a narrow visual observation for red logo ID 1 on -44. No installation or automatic recovery occurred. Keyboard, Stadium, effects, production integration and other failure cases remain pending."
+    },
+    {
+      "id": 37,
+      "goal": "Prepare and run the explicitly approved fixed red chassis-logo trial on kernel 7.0.0-44.",
+      "tools": ["file backup", "isolated research runner", "mock tests", "read-only preflight", "one approved HID session"],
+      "acceptance": "Distinct exact confirmation sends at most one status query and four output reports for one red logo frame, no firmware persistence, automatic recovery or retries; report exit, transport results and separate operator visual confirmation.",
+      "status": "completed",
+      "result": "Backup /home/merlin/awcc-led-red-prep-20261201-8N3q7T. LED focused tests passed 118/118; full no-write suite passed 672/672 in 39.224s, exit 0. Operator approved red logo ID 1, no automatic recovery. One fixed kernel-44 session exited 0 with zones=[1], ack_count=4, empty error and color_verified=false; postcheck sysfs identity matched. The operator separately confirmed seeing the logo change color. No firmware persistence or installation."
+    },
+    {
+      "id": 38,
+      "goal": "Prepare a bounded Stadium zone 10 LED trial on kernel 7.0.0-44.",
+      "tools": ["file backup", "isolated research runner", "mock tests", "full no-write suite", "read-only preflight"],
+      "acceptance": "One exact confirmation selects only a green zone 10 frame, preserving existing identity checks and production helper; prove report sequence with mocks and obtain separate approval before any hardware write.",
+      "status": "completed",
+      "result": "Prepared fixed zone 10 green research token; backup /home/merlin/awcc-stadium10-prep-20261201-drhTZb. Focused LED tests passed 120/120; full no-write suite passed 674/674, exit 0. After explicit approval, the fixed kernel-44 session exited 0 with zones=[10], ack_count=4, color_verified=false and no error. Sysfs identity matched afterward. Operator separately confirmed seeing a Stadium segment turn green; no automatic recovery or installation. This does not verify other zones or application behavior."
+    },
+    {
+      "id": 39,
+      "goal": "Clarify why production LED is unavailable without misrepresenting narrow kernel-44 evidence.",
+      "tools": ["backup", "source and installation inspection", "mock tests", "full no-write suite"],
+      "acceptance": "Explain the installed helper's kernel restriction accurately in both UI languages; preserve kernel, hardware and fan gates; no installation or hardware write.",
+      "status": "completed",
+      "result": "Workspace client now states its kernel gate rather than claiming all LED is unverified; English translation and regression test added. Backup /home/merlin/awcc-led-diagnostic-20261201-gi052e. Focused LED suite passed 121/121. First full no-write run failed one previously intermittent narrow-window GTK focus test (674/675 passed); that test passed isolated, and full rerun passed 675/675, exit 0. Agy read-only analysis was interrupted without usable result. No installer, hardware write or gate change; installed desktop remains older."
+    },
+    {
+      "id": 40,
+      "goal": "Prepare a fixed keyboard LED compatibility trial for kernel 7.0.0-44 without changing production gates.",
+      "tools": ["backup", "isolated research runner", "sysfs-only preflight", "mock tests", "full no-write suite"],
+      "acceptance": "Exact confirmation selects one fixed uniform frame for the reviewed 84 BABC LED IDs; protect machine, BIOS, kernel, device, descriptor, lock and deadlines; do not open HID or write before specific approval.",
+      "result": "Prepared an isolated fixed green keyboard frame runner and mock tests. Backup /home/merlin/awcc-k44-keyboard-prep-20261202-9pTMtO. Read-only sysfs preflight matched kernel -44, BABC controller, and installed helper dependencies; frame has 84 IDs and 12 reports. Focused LED tests passed 135/135, new tests 2/2, and final full no-write suite 677/677, exit 0. After operator authorization, one trial exited 0 with 84 zones, ack_count=12, color_verified=false and no error; sysfs postcheck matched. Operator independently confirmed all illuminated keys turned green. No automatic recovery, retry, installation or production gate change.",
+      "status": "completed"
+    },
+    {
+      "id": 41,
+      "goal": "Prepare a fixed complete Stadium frame trial on kernel 7.0.0-44.",
+      "tools": ["backup", "isolated research runner", "mock tests", "full no-write suite", "sysfs-only preflight"],
+      "acceptance": "One exact confirmation selects the ten distinct fixed Stadium colors; preserve existing hardware guards and production helpers; require explicit authorization before any HID write.",
+      "status": "completed",
+      "result": "Prepared fixed ten-color Stadium palette with 13 output reports; backup /home/merlin/awcc-stadium-full-20261202-WDczOG. Focused LED suite passed 136/136. Two full no-write runs and an isolated run failed two GTK animation/focus tests while LockedHint=yes. After unlock both tests passed isolated and the full no-write suite passed 678/678 in 41.105s, exit 0; this association does not establish cause. First approved invocation waited for authentication and was terminated, exit 143. Operator requested retry: one frame exited 0, zones 10–19, ack_count=13, color_verified=false, empty error; sysfs postcheck matched. Operator confirmed the Stadium strip lit in multiple colors. No installer or production gate change."
+    },
+    {
+      "id": 42,
+      "goal": "Prepare a kernel-44 static LED application candidate scoped to keyboard, logo and Stadium.",
+      "tools": ["backup", "privileged and client source review", "regression tests", "full no-write suite"],
+      "acceptance": "Retain device identity, descriptor, locks and payload validation; on kernel-44 block streaming, hardware effects, power and all-region writes both in privileged code and UI; preserve kernel-38 behavior; no install or real write.",
+      "status": "completed",
+      "result": "Prepared source-only kernel-44 static frame support for keyboard, logo and complete Stadium. Root helpers and client reject unverified streaming/effects, power and all-region frames on -44; UI disables them with reasons. Preserved existing identity, lock, deadline and payload checks, kernel-38 routes and fan gate. Backup /home/merlin/awcc-k44-static-candidate-20261202-PMfc0B. Initial focused run failed a mock missing the new method; after fixing the mock, focused LED suite passed 142/142, and full no-write suite passed 684/684 in 41.846s, exit 0. No install or real write; candidate is not yet end-to-end validated."
+    },
+    {
+      "id": 43,
+      "goal": "Deploy the explicitly approved kernel-44 static LED candidate and verify installation without hardware writes.",
+      "tools": ["desktop backup", "two bounded helper installers", "desktop installer", "read-only comparisons", "no-write tests"],
+      "acceptance": "Back up desktop and privileged targets, install exact approved files, verify installed payload and guards, preserve fan gate, do not send LED writes without separate action-specific approval.",
+      "status": "completed",
+      "result": "Desktop backup /home/merlin/awcc-k44-deploy-20261202-uUczQA/desktop-before.tar created and archive listing verified. Approved chassis and keyboard helper installers both exited 0, backups /var/backups/awcc-led-helper.L4mGC8 and /var/backups/awcc-keyboard-led-helper.EWyJvF; desktop installer exited 0. Installed module, wrapper and policy comparisons passed. Installed client reports static targets available, unsupported modes blocked; actual fan_deployment_reason remains closed. A no-write installed UI smoke test and 142/142 installed LED tests passed; full source no-write suite passed 684/684 in 41.540s, exit 0. First desktop comparison command used an incorrect Python 3.14 path and exited 2; corrected Python 3.12 comparisons passed. No HID or hardware writes during installation and no-write tests. See step 44 for later real client trials."
+    },
+    {
+      "id": 44,
+      "goal": "Run the three approved static LED frames through the installed application client.",
+      "tools": ["installed LedControlClient", "sequential bounded frames", "read-only postcheck", "operator observation"],
+      "acceptance": "One green keyboard, one red logo and one ten-color Stadium frame; stop on failure, no automatic restoration; distinguish client success from visual confirmation.",
+      "status": "completed",
+      "result": "After explicit approval and read-only preflight, installed client calls for keyboard, logo and Stadium each returned ok=true and exited 0. Sysfs postcheck matched both controllers; fan production gate remains closed. Operator confirmed all three changed visually. Later GTK button-signal trials are tracked separately in step 45; stream/effects, power and whole-machine modes remain unverified or blocked."
+    },
+    {
+      "id": 45,
+      "goal": "Verify the three approved static LED frames through the installed GTK button handler.",
+      "tools": ["installed GTK LedPage", "programmatic button signals", "read-only postcheck", "operator observation"],
+      "acceptance": "One approved frame each for keyboard, logo and Stadium, using the installed button handler; stop on error; distinguish transport from visual evidence and manual interaction.",
+      "status": "in_progress",
+      "result": "After approval, installed LedPage trials emitted the hardware button signal for keyboard green, logo red and Stadium ten-color, each reporting ok=true and exit 0. At operator request, the same sequence was repeated twice; latest run returned ok=true for all three and exit 0. Postcheck matched controllers and fan gate remained closed. Awaiting operator visual observation; signals were programmatic, not manual clicks, and colors were not automatically restored."
+    },
+    {
+      "id": 46,
+      "goal": "Prepare a narrowly bounded power-button LED compatibility trial toward full LED support on kernel 7.0.0-44.",
+      "tools": ["backup", "isolated existing research runner", "mock regression tests", "full no-write suite", "sysfs-only preflight"],
+      "acceptance": "Add only an exact fixed power LED frame token, preserve production restrictions and all identity/locking guards; no actual HID operation without separate action-specific approval.",
+      "status": "completed",
+      "result": "Added isolated fixed blue power zone 0 token; backup /home/merlin/awcc-led-full-prep-20261202-vEuHLZ. Mock verifies exactly four output reports and matching guards; focused LED suite passed 143/143; full no-write suite passed 685/685 in 43.788s, exit 0. After specific approval, one physical trial exited 0 with zones=[0], ack_count=4, color_verified=false and empty error; sysfs postcheck matched and fan gate remained closed. Operator separately confirmed seeing the blue power LED. No automatic recovery, installation or gate changes during trial."
+    },
+    {
+      "id": 47,
+      "goal": "Prepare static power LED support on kernel 7.0.0-44 following the successful observed trial.",
+      "tools": ["backup", "helper and UI changes", "focused tests", "full no-write suite"],
+      "acceptance": "Permit only one independently targeted power LED frame in addition to previously supported static regions; retain device identity, locks, stream/effect/all gates and fan gate; no installation or hardware write.",
+      "status": "completed",
+      "result": "Prepared source-only kernel-44 power LED support, scoped to zone 0 alone, keeping stream/effect/all and fan gates. Backup /home/merlin/awcc-power-static-20261202-z0Nca8. Focused LED tests passed 144/144; full final no-write suite passed 686/686 in 58.616s, exit 0. No installation or hardware write during preparation; installed UI path remains unverified."
+    },
+    {
+      "id": 48,
+      "goal": "Deploy approved static power LED support without a hardware write.",
+      "tools": ["desktop archive", "chassis helper installer", "desktop installer", "read-only comparison", "no-write tests"],
+      "acceptance": "Back up desktop and helper, install approved source, verify installed files and remaining gates, preserve fan gate, and do not send an LED frame.",
+      "status": "completed",
+      "result": "Desktop archive /home/merlin/awcc-power-deploy-20261202-ldxeo9/desktop-before.tar created and listed before installation. Approved chassis helper installer exited 0, backup /var/backups/awcc-led-helper.RN0d0v; desktop installer exited 0. Installed chassis modules, wrapper, policy and desktop LED modules matched source. No-write installed UI smoke showed a zone 0-only frame and enabled power button, while streaming, effects and all-region controls remained disabled; fan gate closed. Installed LED suite passed 144/144; full no-write suite passed 686/686 in 39.467s, exit 0. No hardware write; power LED through the installed UI remains unverified."
     }
   ],
-  "authorization": "Earlier bounded trials were separately approved and completed. For step 10, after being told that colors may remain partial or complete until another write/reset and that no automatic recovery will occur, the operator explicitly authorized: 'phê duyệt chạy một frame 136 màu không tự phục hồi'. This authorized exactly one fixed no-recovery run after implementation, tests, installation, and fresh preflight. For step 12, the operator explicitly replied 'cho phép' to the proposed user-scope desktop reinstall and bounded no-write smoke test; this did not authorize any privileged-helper or hardware operation. The operator then asked 'bắt đầu cho phép phần mềm ghi vào thật', authorizing the guarded source candidate in step 13. After receiving the exact root deployment and rollback plan, the operator explicitly replied 'phê duyệt' for step 14. Step 14 excluded opening HID or sending any LED report. For step 17, after receiving the exact one-status-plus-five-report volatile logo Morph scope, no-recovery behavior, and partial-session risk, the operator explicitly replied 'phê duyệt'. This authorizes one install and exactly one invocation of test-api4-logo-red-blue-morph-no-recovery."
+  "authorization": "Earlier bounded trials were separately approved and completed. For step 10, after being told that colors may remain partial or complete until another write/reset and that no automatic recovery will occur, the operator explicitly authorized: 'phê duyệt chạy một frame 136 màu không tự phục hồi'. This authorized exactly one fixed no-recovery run after implementation, tests, installation, and fresh preflight. For step 12, the operator explicitly replied 'cho phép' to the proposed user-scope desktop reinstall and bounded no-write smoke test; this did not authorize any privileged-helper or hardware operation. The operator then asked 'bắt đầu cho phép phần mềm ghi vào thật', authorizing the guarded source candidate in step 13. After receiving the exact root deployment and rollback plan, the operator explicitly replied 'phê duyệt' for step 14. Step 14 excluded opening HID or sending any LED report. For step 17, after receiving the exact one-status-plus-five-report volatile logo Morph scope, no-recovery behavior, and partial-session risk, the operator explicitly replied 'phê duyệt'. This authorizes one install and exactly one invocation of test-api4-logo-red-blue-morph-no-recovery. Step 19 authorizes source and mock-test edits only; it does not authorize installing helpers, opening HID, or writing hardware."
 }

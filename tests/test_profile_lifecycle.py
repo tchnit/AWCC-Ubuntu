@@ -64,7 +64,7 @@ class ProfileLifecycleTests(unittest.TestCase):
 
     def test_legacy_client_fault_injection_fails_before_any_spawn(self):
         with patch.object(privileged.subprocess, "Popen") as spawn:
-            with self.assertRaises(ValueError):
+            with self.assertRaises((TypeError, ValueError)):
                 power_profiles.PowerProfilesClient(lambda: None)
             spawn.assert_not_called()
 

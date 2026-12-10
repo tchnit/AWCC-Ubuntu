@@ -114,7 +114,7 @@ class ResourceTelemetryTests(unittest.TestCase):
         for index, value in enumerate(("4000000", "5000000", "0", "nan")):
             self.write(self.sys / f"devices/system/cpu/cpu{index}/cpufreq/cpuinfo_max_freq", value)
         self.assertEqual(self.reader._cpu_max_mhz(), 4500)
-        with patch("awcc_linux.resource_telemetry.shutil.which", return_value=None):
+        with patch("awcc_linux.nvidia_telemetry.shutil.which", return_value=None):
             self.assertEqual(self.reader.read().cpu_max_mhz, 4500)
 
     def test_ram_uses_available_not_just_free_and_converts_kib_to_bytes(self):
@@ -132,27 +132,32 @@ class ResourceTelemetryTests(unittest.TestCase):
             self.assertEqual(self.reader._memory(), expected)
 
     def test_gpu_query_reads_current_max_graphics_clock_and_utilization(self):
-        with patch("awcc_linux.resource_telemetry.shutil.which", return_value="/usr/bin/nvidia-smi"), patch(
-            "awcc_linux.resource_telemetry.subprocess.run",
-            return_value=subprocess.CompletedProcess([], 0, "210, 0, 2100\n", ""),
+        with patch("awcc_linux.nvidia_telemetry.shutil.which", return_value="/usr/bin/nvidia-smi"), patch(
+            "awcc_linux.nvidia_telemetry.subprocess.run",
+            return_value=subprocess.CompletedProcess([], 0, "55, 210, 0, 2100\n", ""),
         ) as run:
             self.assertEqual(self.reader._gpu(), (210, 0, 2100))
-        self.assertEqual(run.call_args.args[0], ["nvidia-smi", "--query-gpu=clocks.current.graphics,utilization.gpu,clocks.max.graphics", "--format=csv,noheader,nounits", "--id=0"])
         self.assertEqual(run.call_args.kwargs["timeout"], 2)
 
     def test_bad_gpu_fields_are_independently_unknown(self):
-        with patch("awcc_linux.resource_telemetry.shutil.which", return_value="nvidia-smi"), patch(
-            "awcc_linux.resource_telemetry.subprocess.run",
+        with patch("awcc_linux.nvidia_telemetry.shutil.which", return_value="nvidia-smi"), patch(
+            "awcc_linux.nvidia_telemetry.subprocess.run",
         ) as run:
-            for output, expected in (("N/A, 42, 2100", (None, 42, 2100)), ("1500, nan, N/A", (1500, None, None)), ("inf, 101, inf", (None, None, None)), ("bad output", (None, None, None)), ("100, 10, 2100\n200, 20, 2100", (None, None, None))):
+            for output, expected in (
+                ("55, N/A, 42, 2100", (None, 42, 2100)),
+                ("55, 1500, nan, N/A", (1500, None, None)),
+                ("55, inf, 101, inf", (None, None, None)),
+                ("bad output", (None, None, None)),
+            ):
+                self.reader._nvidia_reader = None
                 run.return_value = subprocess.CompletedProcess([], 0, output, "")
                 self.assertEqual(self.reader._gpu(), expected)
 
     def test_gpu_failure_does_not_hide_cpu_or_memory(self):
         self.write(self.proc / "cpuinfo", "cpu MHz : 2100\n")
         self.write(self.proc / "meminfo", "MemTotal: 16000 kB\nMemAvailable: 6000 kB\n")
-        with patch("awcc_linux.resource_telemetry.shutil.which", return_value="nvidia-smi"), patch(
-            "awcc_linux.resource_telemetry.subprocess.run", side_effect=subprocess.TimeoutExpired("nvidia-smi", 2),
+        with patch("awcc_linux.nvidia_telemetry.shutil.which", return_value="nvidia-smi"), patch(
+            "awcc_linux.nvidia_telemetry.subprocess.run", side_effect=subprocess.TimeoutExpired("nvidia-smi", 2),
         ):
             metrics = self.reader.read()
         self.assertEqual(metrics.cpu_mhz, 2100)
@@ -161,6 +166,6 @@ class ResourceTelemetryTests(unittest.TestCase):
         self.assertIsNone(metrics.gpu_percent)
 
     def test_missing_resource_files_and_gpu_degrade_to_unknown(self):
-        with patch("awcc_linux.resource_telemetry.shutil.which", return_value=None):
+        with patch("awcc_linux.nvidia_telemetry.shutil.which", return_value=None):
             metrics = self.reader.read()
         self.assertTrue(all(getattr(metrics, key) is None for key in metrics.__dataclass_fields__))

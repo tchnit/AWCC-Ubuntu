@@ -14,17 +14,21 @@ HELPER_MODULES = (
 HELPER_LIBRARY = Path("/usr/lib/alienware-control-center/awcc_linux")
 
 
+def protected(path: Path, *, directory: bool = False) -> bool:
+    metadata = path.lstat()
+    correct = stat.S_ISDIR(metadata.st_mode) if directory else stat.S_ISREG(metadata.st_mode)
+    return correct and metadata.st_uid == 0 and not metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+
+
 def helper_payload_reason(installed: Path = HELPER_LIBRARY) -> str | None:
     local = Path(__file__).resolve().parent
     try:
         for directory in (installed, installed.parent):
-            metadata = directory.stat()
-            if metadata.st_uid != 0 or metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            if not protected(directory, directory=True):
                 return "Thư mục helper không được bảo vệ bằng quyền root."
         for name in HELPER_MODULES:
             path = installed / name
-            metadata = path.stat()
-            if metadata.st_uid != 0 or metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            if not protected(path):
                 return "Mã helper không được bảo vệ bằng quyền root."
             if hashlib.sha256(path.read_bytes()).digest() != hashlib.sha256((local / name).read_bytes()).digest():
                 return "Helper hệ thống cần cập nhật để khớp ứng dụng."

@@ -79,7 +79,7 @@ class NvidiaTelemetryReader:
                 return self._last_sample
             sample = self._query()
             self._last_sample = sample
-            self._last_time = now
+            self._last_time = self.clock()
             return sample
 
     def read_temperatures(self) -> tuple[Temperature, ...]:

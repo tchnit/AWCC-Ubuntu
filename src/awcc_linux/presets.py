@@ -15,25 +15,25 @@ PRESETS = (
     Preset(
         "auto",
         "Auto",
-        "Theo trạng thái hệ thống hiện tại; không tự ghi profile khi ứng dụng mở.",
+        "Giữ lựa chọn hiện tại của hệ thống.",
         None,
     ),
     Preset(
         "balanced",
         "Balanced",
-        "Yêu cầu profile balanced; BIOS / EC tiếp tục điều khiển quạt.",
+        "Dùng hằng ngày, cân bằng hiệu năng và tiếng quạt.",
         "balanced",
     ),
     Preset(
         "quiet",
         "Yên tĩnh",
-        "Ghi Quiet qua helper, xác minh read-back 2,75 giây; không ghi PWM/boost.",
+        "Ưu tiên máy chạy êm khi làm việc nhẹ.",
         "quiet",
     ),
     Preset(
         "performance",
         "Performance",
-        "Ghi qua power-profiles-daemon, xác minh read-back 2 giây; không ghi PWM/boost.",
+        "Ưu tiên hiệu năng cho công việc nặng.",
         "performance",
     ),
 )

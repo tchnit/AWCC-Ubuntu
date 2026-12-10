@@ -87,11 +87,12 @@ class FanPolicyTests(unittest.TestCase):
     def test_correct_native_interface_does_not_require_smm_manual(self):
         self.assertEqual(check_snapshot(snapshot(), True, starting=True), 43)
 
-    def test_model_bios_kernel_provider_and_controller_are_gated(self):
+    def test_model_bios_provider_and_controller_are_gated(self):
         state = snapshot()
+        self.assertEqual(check_snapshot(replace(state, kernel="9.9.9-custom"), True), 43)
         for changed in (
             replace(state, model="other"), replace(state, bios_version="1.28.0"),
-            replace(state, kernel="new"), replace(state, profile=replace(state.profile, provider="other")),
+            replace(state, profile=replace(state.profile, provider="other")),
             replace(state, capabilities=replace(state.capabilities, external_awccd_controller=True)),
         ):
             with self.subTest(changed=changed), self.assertRaises(FanControlError):

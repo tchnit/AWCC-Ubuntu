@@ -14,8 +14,6 @@ from awcc_linux.power_profiles import (
     DAEMON_TO_PLATFORM,
     PLATFORM_TO_DAEMON,
     PowerProfilesState,
-    profile_observations_are_stable,
-    profile_routes_are_stable,
 )
 
 
@@ -39,35 +37,6 @@ class PowerProfilesStateTests(unittest.TestCase):
         state = PowerProfilesState(True, "balanced", ("balanced",), "")
         self.assertFalse(state.supports_platform_profile("balanced-performance"))
         self.assertIn("không quản lý", state.block_reason("balanced-performance") or "")
-
-    def test_timed_readbacks_reject_delayed_rollback(self) -> None:
-        self.assertFalse(
-            profile_observations_are_stable(
-                "power-saver",
-                ("power-saver", "power-saver", "balanced", "balanced"),
-            )
-        )
-
-    def test_timed_readbacks_accept_only_stable_target(self) -> None:
-        self.assertTrue(
-            profile_observations_are_stable(
-                "balanced", ("balanced", "balanced", "balanced", "balanced")
-            )
-        )
-
-    def test_ppd_success_requires_matching_alienware_platform_profile(self) -> None:
-        self.assertTrue(
-            profile_routes_are_stable(
-                "performance",
-                "performance",
-                ("performance",) * 4,
-                ("performance",) * 4,
-            )
-        )
-        self.assertFalse(profile_routes_are_stable("performance", "performance", ("performance",) * 4, ("balanced",) * 4))
-
-    def test_incomplete_observations_are_not_success(self):
-        self.assertFalse(profile_routes_are_stable("performance", "performance", ("performance",), ("performance",)))
 
 
 class PowerProfileTransactionTests(unittest.TestCase):
@@ -250,15 +219,38 @@ class PowerProfileTransactionTests(unittest.TestCase):
         self.assertEqual(result.final,"low-power")
         self.assertIn(("powerprofilesctl","set","balanced"),calls)
 
-    def test_ppd_success_rejects_missing_platform_readback(self) -> None:
-        self.assertFalse(
-            profile_routes_are_stable(
-                "performance",
-                "performance",
-                ("performance",),
-                (None,),
-            )
-        )
+    def test_diverged_ppd_or_platform_still_restores_quiet_baseline(self) -> None:
+        for ppd_changed, platform_changed in ((False, "performance"), (True, "quiet"), (True, "low-power")):
+            with self.subTest(ppd_changed=ppd_changed, platform_changed=platform_changed), \
+                    tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                write(root, "class/dmi/id/product_name", "Alienware x17 R1")
+                write(root, "class/dmi/id/bios_version", "1.27.0")
+                base = "class/platform-profile/platform-profile-0"
+                write(root, f"{base}/name", "alienware-wmi")
+                write(root, f"{base}/choices", "low-power quiet balanced balanced-performance performance custom")
+                physical = write(root, f"{base}/profile", "quiet")
+                active = "balanced"
+
+                def command(args, **_kwargs):
+                    nonlocal active
+                    if args[1] == "set":
+                        if args[-1] == "performance":
+                            physical.write_text(platform_changed)
+                            if ppd_changed:
+                                active = "performance"
+                        else:
+                            active = args[-1]
+                        return subprocess.CompletedProcess(args, 0, "", "")
+                    return subprocess.CompletedProcess(args, 0, active, "")
+
+                controller = ProfileController(root, sleeper=lambda _: None, daemon_runner=command)
+                result = controller.set_profile("performance", via_ppd=True)
+                self.assertFalse(result.persistent)
+                self.assertTrue(result.restored)
+                self.assertEqual(result.final, "quiet")
+                self.assertEqual(physical.read_text().strip(), "quiet")
+                self.assertEqual(active, "balanced")
 
 
 if __name__ == "__main__":

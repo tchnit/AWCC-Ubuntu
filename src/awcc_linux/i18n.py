@@ -28,15 +28,31 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "settings.title": "Cài đặt",
         "settings.preferences_heading": "Tùy chỉnh",
         "settings.preferences_sub": "Tự lưu và áp dụng ngay cho người dùng hiện tại",
-        "settings.preferences_desc": "Làm mới nhanh dùng thêm tài nguyên; tốc độ thực tế tùy cảm biến.",
+        "settings.preferences_desc": "",
         "settings.control_heading": "Thông tin điều khiển",
         "settings.control_sub": "Trạng thái hiện tại và nguồn điều khiển",
 
         # Settings Rows
         "settings.language_title": "Ngôn ngữ",
         "settings.language_sub": "Chọn ngôn ngữ hiển thị giao diện",
+        "settings.automation_heading": "Tự động hóa, Cảnh báo & Khay hệ thống",
+        "settings.automation_sub": "Tự chuyển mode theo sạc/pin, cảnh báo quá nhiệt/quạt dừng và thu gọn xuống khay hệ thống.",
+        "settings.auto_power_title": "Tự động chuyển Profile và LED theo nguồn AC ↔ Pin",
+        "settings.auto_power_sub": "Chỉ kích hoạt khi cắm hoặc rút sạc; không tự đổi lúc mở app.",
+        "settings.ac_profile_title": "Profile khi cắm sạc (AC)",
+        "settings.ac_profile_sub": "Chế độ sẽ áp dụng khi cắm bộ nguồn.",
+        "settings.battery_profile_title": "Profile khi dùng Pin",
+        "settings.battery_profile_sub": "Chế độ sẽ áp dụng khi rút sạc.",
+        "settings.battery_stealth_title": "Tắt đèn LED khi rút sạc (Stealth)",
+        "settings.battery_stealth_sub": "Tự tắt đèn LED khi chuyển sang pin để tiết kiệm điện.",
+        "settings.anomaly_alerts_title": "Cảnh báo quá nhiệt và quạt bất thường",
+        "settings.anomaly_alerts_sub": "Cảnh báo khi CPU/GPU giữ ≥ 90 °C hoặc quạt báo 0 RPM lúc máy nóng.",
+        "settings.minimize_tray_title": "Thu nhỏ xuống khay hệ thống khi đóng",
+        "settings.minimize_tray_sub": "Giữ biểu tượng ở thanh trên cùng để chuyển nhanh mode/Boost.",
+        "tray.stale_summary": "Dữ liệu cũ · chờ mẫu mới",
+        "tray.failed_summary": "Không cập nhật được telemetry",
         "settings.refresh_title": "Chu kỳ làm mới",
-        "settings.refresh_sub": "Tốc độ thực tế phụ thuộc cảm biến; mức nhanh dùng thêm tài nguyên",
+        "settings.refresh_sub": "Khoảng thời gian cập nhật dữ liệu",
         "settings.color_title": "Màu nhấn",
         "settings.color_sub": "Màu sắc chủ đạo của giao diện",
         "settings.theme_title": "Giao diện",
@@ -47,7 +63,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "settings.animation_sub": "Vòng nét đứt xoay theo RPM",
         "settings.control_row_title_bios": "BIOS / EC đang kiểm soát",
         "settings.control_row_title_manual": "Ứng dụng đang kiểm soát quạt (Manual)",
-        "settings.control_row_sub_bios": "Ứng dụng không ghi PWM khi chưa xác minh stable takeover.",
+        "settings.control_row_sub_bios": "BIOS / EC tự động điều chỉnh quạt.",
         "settings.control_row_sub_manual": "Phiên điều khiển quạt tùy biến đang hoạt động.",
         "settings.power_row_title": "Chế độ nguồn",
 
@@ -69,7 +85,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
 
         # Modes Page
         "modes.heading": "Chọn chế độ",
-        "modes.sub": "Chọn theo nhu cầu · chỉ lưu chế độ sau khi xác minh thành công",
+        "modes.sub": "Chọn chế độ hiệu năng phù hợp với nhu cầu",
         "modes.active_card": "Đang dùng",
         "modes.firmware_empty": "Firmware chưa công bố thermal profile nào.",
         "modes.profile_apply": "Áp dụng profile",
@@ -107,8 +123,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "fans.start_button": "Bắt đầu phiên · tối đa 60 giây",
         "fans.stop_button": "Dừng và khôi phục",
         "fans.apply": "Áp dụng",
-        "fans.max_speed_tooltip": "Yêu cầu mức SMM cao nhất một lần cho cả 4 quạt; không chuyển Custom, không giữ tốc độ.",
-        "fans.max_speed_acc_label": "Max Speed — gửi yêu cầu mức cao nhất một lần tới 4 quạt",
+        "fans.max_speed_tooltip": "Bấm để gửi Boost một lần. Giữ Max Speed chưa được cấp quyền riêng.",
+        "fans.max_speed_acc_label": "Max Speed — bấm để gửi Boost một lần",
         "fans.stale_data": "Dữ liệu cũ",
         "fans.missing_data": "Thiếu dữ liệu",
 
@@ -134,8 +150,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "led.stealth": "Tắt đèn (Dark)",
         "led.stealth_tooltip": "Tắt toàn bộ LED (màu đen #000000, độ sáng 0)",
         "led.select_all": "Chọn cả vùng",
-        "led.editor_group": "Màu sắc và mẫu thiết kế",
-        "led.editor_group_desc": "Chọn mẫu ánh sáng thiết lập sẵn hoặc phối màu tùy chỉnh cho vùng đã chọn.",
+        "led.editor_group": "Ánh sáng và hiệu ứng",
+        "led.editor_group_desc": "Chọn mẫu có sẵn, hiệu ứng chuyển động hoặc phối màu tùy chỉnh cho vùng đã chọn.",
         "led.preset_combo": "Mẫu ánh sáng có sẵn",
         "led.preset_combo_sub": "Cấu hình nhanh màu và hiệu ứng được thiết lập sẵn",
         "led.custom_color": "Màu tùy chỉnh (HEX)",
@@ -143,11 +159,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "led.brightness": "Độ sáng đèn",
         "led.brightness_sub": "Điều chỉnh cường độ phát sáng AlienFX (0% – 100%)",
         "led.hardware_group": "Áp dụng ra phần cứng (AlienFX)",
-        "led.hardware_group_desc": "Đồng bộ thiết kế an toàn vào bộ nhớ RAM volatile 0xFFFF của laptop.",
+        "led.hardware_group_desc": "Áp dụng màu sắc lên hệ thống đèn của laptop.",
         "led.auto_apply": "Tự động áp dụng ra đèn thật",
         "led.auto_apply_sub": "Tự động đồng bộ ngay khi chọn màu nhanh hoặc mẫu có sẵn",
+        "led.restore_boot": "Khôi phục LED khi khởi động",
+        "led.restore_boot_sub": "Tự động nạp lại màu sắc và hiệu ứng đã áp dụng mỗi khi đăng nhập",
         "led.apply_actions_title": "Ghi cấu hình ra đèn thật",
-        "led.apply_actions_sub": "Áp dụng frame màu tĩnh an toàn vào RAM (0xFFFF) · Không ghi ROM flash",
+        "led.apply_actions_sub": "Gửi màu tĩnh cho vùng chọn hoặc toàn bộ máy",
         "led.apply_selection": "Gửi vùng chọn",
         "led.apply_all": "Áp dụng tất cả",
         "led.hw_effects_group": "Hiệu ứng phần cứng vi điều khiển (0% CPU)",
@@ -161,22 +179,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "led.hw_tempo": "Tốc độ nhịp chip",
         "led.hw_tempo_sub": "Tần số chu kỳ xung của bộ tuần tự vi điều khiển",
         "led.hw_apply_title": "Nạp hiệu ứng vào chip",
-        "led.hw_apply_sub": "Lưu vào RAM volatile slot FFFF · 0% CPU, chạy liên tục bằng chip",
+        "led.hw_apply_sub": "Chạy hiệu ứng độc lập trực tiếp trên chip đèn",
         "led.flash_chip": "Nạp vào chip",
         "led.anim_group": "Hiệu ứng ánh sáng bàn phím (Animation)",
-        "led.anim_group_desc": "Mô phỏng chuyển động thời gian thực 20 FPS trên ma trận 84 phím bàn phím.",
+        "led.anim_group_desc": "Mô phỏng chuyển động thời gian thực 30 FPS trên ma trận 84 phím bàn phím.",
         "led.anim_effect": "Hiệu ứng chuyển động",
         "led.anim_speed": "Tốc độ hoạt ảnh",
         "led.anim_speed_sub": "Điều chỉnh nhịp chuyển động (0.5x – 3.0x)",
         "led.anim_direction": "Hướng chuyển động",
         "led.anim_direction_sub": "Hướng quét hoặc lan tỏa của hiệu ứng",
         "led.anim_sim_title": "Mô phỏng chuyển động trực quan",
-        "led.anim_sim_sub": "Xem trước hoạt ảnh trên mô hình đồ họa (20 FPS)",
-        "led.anim_sync_title": "Đồng bộ frame ra toàn bộ máy",
-        "led.anim_sync_sub": "Chụp frame chuyển động tức thời và ghi xuống toàn bộ 84 phím và 12 dải chassis",
-        "led.anim_sync_button": "Ghi frame hiện tại",
+        "led.anim_sim_sub": "Xem trước hoạt ảnh trên mô hình đồ họa (30 FPS)",
         "led.live_stream_title": "Truyền phát ra đèn thật (Live Streaming)",
-        "led.live_stream_sub": "Liên tục truyền các frame hoạt ảnh thời gian thực (20 FPS) ra toàn bộ máy",
+        "led.live_stream_sub": "Liên tục truyền các frame hoạt ảnh thời gian thực (30 FPS) ra toàn bộ máy",
         "led.advanced_options": "Tùy chọn nâng cao và quản lý",
         "led.advanced_options_desc": "Đồng bộ hồ sơ nhiệt, quản lý tệp bản nháp và khôi phục cài đặt gốc.",
         "led.sync_profile_title": "Đồng bộ ánh sáng theo Profile",
@@ -194,6 +209,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "led.save_draft_tooltip": "Lưu một bản nháp; thay thế bản đã lưu trước",
         "led.storage_status": "Trạng thái lưu trữ",
         "led.storage_status_initial": "Hồ sơ cấu hình ánh sáng lưu cục bộ",
+        "led.ram_hex_title": "Mã hex gói tin RAM (0xFFFF / BABC)",
+        "led.ram_hex_sub": "Các byte HID thực tế được nạp vào RAM của vi điều khiển đèn",
+        "led.ram_hex_copy": "Sao chép",
         "led.factory_reset": "Khôi phục mặc định",
         "led.factory_reset_sub": "Đặt lại màu sắc và hiệu ứng về trạng thái ban đầu của hệ thống",
         "led.reset_button": "Đặt lại",
@@ -223,15 +241,31 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "settings.title": "Settings",
         "settings.preferences_heading": "Preferences",
         "settings.preferences_sub": "Automatically saved and applied immediately for current user",
-        "settings.preferences_desc": "Faster refresh uses more system resources; actual speed depends on sensors.",
+        "settings.preferences_desc": "",
         "settings.control_heading": "Control Status",
         "settings.control_sub": "Current hardware state and active control source",
 
         # Settings Rows
         "settings.language_title": "Language",
         "settings.language_sub": "Select display language",
+        "settings.automation_heading": "Automation, Alerts & System Tray",
+        "settings.automation_sub": "Auto-switch profiles on AC/Battery, alert on overheat/fan stall, and minimize to tray.",
+        "settings.auto_power_title": "Auto-switch Profile and LED on AC ↔ Battery",
+        "settings.auto_power_sub": "Triggers only on plug/unplug events; never changes profile on startup.",
+        "settings.ac_profile_title": "Profile on AC Power",
+        "settings.ac_profile_sub": "Applied when AC adapter is connected.",
+        "settings.battery_profile_title": "Profile on Battery",
+        "settings.battery_profile_sub": "Applied when running on battery.",
+        "settings.battery_stealth_title": "Stealth Dark LED on Battery",
+        "settings.battery_stealth_sub": "Turn off LEDs when unplugged to save battery.",
+        "settings.anomaly_alerts_title": "Overheat and Fan Stall Alerts",
+        "settings.anomaly_alerts_sub": "Alert when CPU/GPU stays ≥ 90 °C or a fan reports 0 RPM while hot.",
+        "settings.minimize_tray_title": "Minimize to System Tray on Close",
+        "settings.minimize_tray_sub": "Keep tray icon active for quick profile/Boost switching.",
+        "tray.stale_summary": "Stale data · awaiting fresh sample",
+        "tray.failed_summary": "Unable to update telemetry",
         "settings.refresh_title": "Refresh Interval",
-        "settings.refresh_sub": "Actual speed depends on sensors; faster rates use more resources",
+        "settings.refresh_sub": "Telemetry update interval",
         "settings.color_title": "Accent Color",
         "settings.color_sub": "Primary interface accent color",
         "settings.theme_title": "Theme",
@@ -242,7 +276,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "settings.animation_sub": "Dashed ring rotates according to RPM",
         "settings.control_row_title_bios": "BIOS / EC in control",
         "settings.control_row_title_manual": "Manual fan control active",
-        "settings.control_row_sub_bios": "Application will not write PWM without verified stable takeover.",
+        "settings.control_row_sub_bios": "BIOS / EC manages fan curves automatically.",
         "settings.control_row_sub_manual": "Custom fan control session is currently running.",
         "settings.power_row_title": "Power Profile",
 
@@ -264,7 +298,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
 
         # Modes Page
         "modes.heading": "Select Mode",
-        "modes.sub": "Choose preset · mode is persisted only after verification succeeds",
+        "modes.sub": "Choose a performance mode for your workload",
         "modes.active_card": "Active Profile",
         "modes.firmware_empty": "Firmware has not advertised any thermal profiles.",
         "modes.profile_apply": "Apply Profile",
@@ -302,8 +336,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "fans.start_button": "Start session · max 60 seconds",
         "fans.stop_button": "Stop and restore",
         "fans.apply": "Apply",
-        "fans.max_speed_tooltip": "Request highest SMM speed once for all 4 fans; no custom mode, does not hold speed.",
-        "fans.max_speed_acc_label": "Max Speed — send highest speed request once to 4 fans",
+        "fans.max_speed_tooltip": "Tap to request Boost once. Max Speed hold requires separate authorization.",
+        "fans.max_speed_acc_label": "Max Speed — tap to request Boost once",
         "fans.stale_data": "Stale data",
         "fans.missing_data": "Missing data",
 
@@ -329,8 +363,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "led.stealth": "Dark Mode (Off)",
         "led.stealth_tooltip": "Turn off all LEDs (black #000000, brightness 0)",
         "led.select_all": "Select All",
-        "led.editor_group": "Colors and Presets",
-        "led.editor_group_desc": "Select a lighting preset or customize colors for the selected zone.",
+        "led.editor_group": "Lighting and Effects",
+        "led.editor_group_desc": "Choose a preset, dynamic effect, or customize colors for the selected zone.",
         "led.preset_combo": "Lighting Presets",
         "led.preset_combo_sub": "Quick colors and predefined lighting patterns",
         "led.custom_color": "Custom Color (HEX)",
@@ -338,11 +372,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "led.brightness": "Brightness",
         "led.brightness_sub": "Adjust AlienFX brightness level (0% – 100%)",
         "led.hardware_group": "Apply to Hardware (AlienFX)",
-        "led.hardware_group_desc": "Safely sync design to volatile RAM slot 0xFFFF.",
+        "led.hardware_group_desc": "Apply lighting colors to your laptop hardware.",
         "led.auto_apply": "Auto Apply to Hardware",
         "led.auto_apply_sub": "Automatically sync to hardware when picking quick colors or presets",
+        "led.restore_boot": "Restore LEDs on Startup",
+        "led.restore_boot_sub": "Automatically replay last applied colors and chip effects at login",
         "led.apply_actions_title": "Apply to Hardware",
-        "led.apply_actions_sub": "Apply static color frame safely to volatile RAM (0xFFFF)",
+        "led.apply_actions_sub": "Apply static colors to selection or entire laptop",
         "led.apply_selection": "Apply Selection",
         "led.apply_all": "Apply All",
         "led.hw_effects_group": "Hardware Effects (0% CPU)",
@@ -356,22 +392,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "led.hw_tempo": "Microcontroller Tempo",
         "led.hw_tempo_sub": "Pulse cycle frequency of the hardware sequencer",
         "led.hw_apply_title": "Flash to Chip",
-        "led.hw_apply_sub": "Save to volatile RAM slot 0xFFFF · 0% CPU, autonomous playback",
+        "led.hw_apply_sub": "Run autonomous effect directly on the LED chip",
         "led.flash_chip": "Flash to Chip",
         "led.anim_group": "Software Animation Simulation",
-        "led.anim_group_desc": "Simulate dynamic lighting animations (20 FPS) on keyboard matrix.",
+        "led.anim_group_desc": "Simulate dynamic lighting animations (30 FPS) on keyboard matrix.",
         "led.anim_effect": "Animation Effect",
         "led.anim_speed": "Effect Speed",
         "led.anim_speed_sub": "Adjust animation tempo (0.5x – 3.0x)",
         "led.anim_direction": "Direction",
         "led.anim_direction_sub": "Light wave propagation direction",
         "led.anim_sim_title": "Visual Animation Simulation",
-        "led.anim_sim_sub": "Preview animations on graphics model (20 FPS)",
-        "led.anim_sync_title": "Sync Frame to Entire System",
-        "led.anim_sync_sub": "Capture instant frame and write to all 84 keys and 12 chassis zones",
-        "led.anim_sync_button": "Capture Current Frame",
+        "led.anim_sim_sub": "Preview animations on graphics model (30 FPS)",
         "led.live_stream_title": "Live Stream to Hardware",
-        "led.live_stream_sub": "Continuously stream real-time animation frames (20 FPS) to hardware",
+        "led.live_stream_sub": "Continuously stream real-time animation frames (30 FPS) to hardware",
         "led.advanced_options": "Advanced Options and Management",
         "led.advanced_options_desc": "Sync thermal profiles, manage design drafts, and reset defaults.",
         "led.sync_profile_title": "Sync Lighting with Profile",
@@ -389,6 +422,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "led.save_draft_tooltip": "Save draft; replaces previous saved draft",
         "led.storage_status": "Storage Status",
         "led.storage_status_initial": "Local lighting profile storage",
+        "led.ram_hex_title": "RAM Hex Packets (0xFFFF / BABC)",
+        "led.ram_hex_sub": "Actual HID bytes written into volatile controller RAM",
+        "led.ram_hex_copy": "Copy",
         "led.factory_reset": "Factory Reset",
         "led.factory_reset_sub": "Reset colors and effects to default system state",
         "led.reset_button": "Reset",
@@ -610,12 +646,16 @@ MESSAGE_MAP_EN: dict[str, str] = {
         "Cancel",
     "Bắt đầu phiên":
         "Start Session",
-    "Bàn phím (Mặt trước - Toàn bộ 84 phím)":
-        "Keyboard (Front Deck - All 84 Keys)",
-    "Nạp vào Bàn phím":
-        "Flash to Keyboard",
-    "Đang nạp màu vào Bàn phím…":
-        "Flashing colors to Keyboard…",
+    "Bàn phím chỉ hỗ trợ một frame tĩnh hoặc mô phỏng phần mềm.":
+        "Keyboard only supports static frames or software animation.",
+    "Không thể gửi frame bàn phím; đã dừng truyền phát.":
+        "Could not send keyboard frame; streaming stopped.",
+    "Không thể gửi frame khung máy; đã dừng truyền phát.":
+        "Could not send chassis frame; streaming stopped.",
+    "Đã khóa giữ Max Speed 5 phút (lặp mỗi 3s). Bấm 1 lần để tắt hoặc giữ thêm 5s để khóa vĩnh viễn.":
+        "Locked Max Speed hold loop for 5 minutes (every 3s). Tap once to stop or hold 5s more for permanent lock.",
+    "Đã khóa giữ Max Speed vĩnh viễn (lặp mỗi 3s). Bấm 1 lần để tắt khóa.":
+        "Max Speed locked permanently (every 3s). Tap once to unlock.",
 }
 
 
@@ -637,6 +677,19 @@ def t_message(msg: str | None, lang: str = "vi") -> str:
         return MESSAGE_MAP_EN[msg]
 
     # Regex and pattern based translations
+    match = re.fullmatch(r"Kernel (.+) chưa được kiểm chứng cho Max Speed; cần (.+)\.", msg)
+    if match:
+        return f"Kernel {match.group(1)} is not verified for Max Speed; requires {match.group(2)}."
+    match = re.fullmatch(r"Đã dừng giữ Max Speed \((\d+) chu kỳ\)\. BIOS vẫn giữ auto\.", msg)
+    if match:
+        return f"Stopped Max Speed hold ({match.group(1)} cycles). BIOS remains on auto."
+    match = re.fullmatch(r"Dừng giữ Max Speed \((.*)\)\.", msg)
+    if match:
+        return f"Stopped Max Speed hold ({match.group(1)})."
+    if msg.startswith("Không mở được phiên giữ Max Speed. "):
+        return msg.replace("Không mở được phiên giữ Max Speed. ", "Could not open Max Speed hold session. ", 1)
+    if msg.startswith("Phiên giữ Max Speed kết thúc không rõ xác nhận. "):
+        return msg.replace("Phiên giữ Max Speed kết thúc không rõ xác nhận. ", "Max Speed hold session ended without valid acknowledgement. ", 1)
     if msg.startswith("Không đọc được telemetry:"):
         return msg.replace("Không đọc được telemetry:", "Failed to read telemetry:")
     if msg.startswith("Không lưu được cài đặt:"):
@@ -681,6 +734,12 @@ def t_message(msg: str | None, lang: str = "vi") -> str:
         m = re.search(r"Đang nạp hiệu ứng (.*) vào chip", msg)
         if m:
             return f"Flashing effect {m.group(1)} into hardware chip…"
+    if msg.startswith("Đã nạp thành công hiệu ứng "):
+        m = re.search(r"Đã nạp thành công hiệu ứng (.*) vào (.*) \(0% CPU\)\.", msg)
+        if m:
+            return f"Successfully flashed effect {m.group(1)} to {m.group(2)} (0% CPU)."
+    if msg == "Đã áp dụng màu tĩnh cho vùng chọn (đồng thời giữ hiệu ứng trên các vùng khác).":
+        return "Applied static color to selected region (preserving active effects on other regions)."
     if msg.startswith("Đã nạp hiệu ứng "):
         m = re.search(r"Đã nạp hiệu ứng (.*) vào (.*) thành công", msg)
         if m:

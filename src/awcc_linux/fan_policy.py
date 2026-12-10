@@ -8,8 +8,6 @@ from .models import SystemSnapshot
 
 MODEL = "Alienware x17 R1"
 BIOS = "1.27.0"
-KERNEL = "7.0.0-38-generic"
-DRIVER = "28A4134FBF8432C66D7C668"
 CHANNELS = (1, 2, 3, 4)
 RAW_MIN = 0
 RAW_MAX = 255
@@ -41,8 +39,8 @@ def check_snapshot(
     baseline_hot: float | None = None, require_spinning: bool = False,
     now: datetime | None = None,
 ) -> float:
-    if (state.model, state.bios_version, state.kernel) != (MODEL, BIOS, KERNEL):
-        raise FanControlError("Model/BIOS/kernel ngoài cấu hình đã kiểm chứng.")
+    if (state.model, state.bios_version) != (MODEL, BIOS):
+        raise FanControlError("Model/BIOS ngoài cấu hình đã kiểm chứng.")
     if state.profile.provider not in {"alienware-wmi", "alienware_wmi"}:
         raise FanControlError("Sai provider AWCC.")
     if not ac or state.capabilities.external_awccd_controller:

@@ -2,7 +2,7 @@
 Name=Alienware Control Center
 Comment=Safe thermal and fan telemetry for Alienware laptops
 Exec=alienware-control-center
-Icon=computer-symbolic
+Icon=io.github.awcclinux.ControlCenter
 Terminal=false
 Type=Application
 Categories=System;Monitor;

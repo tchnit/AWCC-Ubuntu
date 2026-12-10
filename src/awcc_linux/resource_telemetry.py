@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import os
 from pathlib import Path
-import shutil
-import subprocess
 import time
 from typing import Callable
 
 from .models import SystemSnapshot
+from .nvidia_telemetry import NvidiaTelemetryReader
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +30,7 @@ class DashboardSnapshot:
     hardware: SystemSnapshot
     resources: ResourceMetrics
     monotonic_at: float | None = None
+    ac_online: bool | None = None
 
 
 def _read(path: Path) -> str:
@@ -59,24 +60,43 @@ class ResourceReader:
         self.proc_root = proc_root
         self.sys_root = sys_root
         self.gpu_reader = gpu_reader
+        self._nvidia_reader: NvidiaTelemetryReader | None = None
         self._previous_cpu: tuple[int, int] | None = None
         self._previous_igpu: tuple[int, dict] | None = None
         self._igpu_paths: list[Path] = []
         self._igpu_discovery_at = 0.0
+
+    def _discover_igpu_paths(self) -> list[Path]:
+        paths: list[Path] = []
+        try:
+            proc_entries = os.scandir(self.proc_root)
+        except OSError:
+            return paths
+        with proc_entries:
+            for entry in proc_entries:
+                if not entry.name.isdecimal():
+                    continue
+                fd_dir = os.path.join(entry.path, "fd")
+                try:
+                    fd_entries = os.scandir(fd_dir)
+                except OSError:
+                    continue
+                with fd_entries:
+                    for fd_entry in fd_entries:
+                        try:
+                            target = os.readlink(fd_entry.path)
+                        except OSError:
+                            continue
+                        if target.startswith(("/dev/dri/card", "/dev/dri/renderD")):
+                            paths.append(Path(entry.path) / "fdinfo" / fd_entry.name)
+        return paths
 
     def _igpu_percent(self) -> float | None:
         counters, capacities = {}, {}
         discovery_at = time.monotonic()
         # Discover new clients every two seconds; sample known counters at the selected refresh rate.
         if discovery_at >= self._igpu_discovery_at:
-            self._igpu_paths = []
-            for path in self.proc_root.glob("[0-9]*/fd/*"):
-                try:
-                    target = str(path.readlink())
-                except OSError:
-                    continue
-                if target.startswith(("/dev/dri/card", "/dev/dri/renderD")):
-                    self._igpu_paths.append(path.parent.parent / "fdinfo" / path.name)
+            self._igpu_paths = self._discover_igpu_paths()
             self._igpu_discovery_at = discovery_at + 2
         for path in self._igpu_paths:
             fields = dict(line.split(":", 1) for line in
@@ -175,23 +195,9 @@ class ResourceReader:
         return total - available, total
 
     def _gpu(self) -> tuple[float | None, float | None, float | None]:
-        if shutil.which("nvidia-smi") is None:
-            return None, None, None
-        try:
-            result = subprocess.run(
-                ["nvidia-smi", "--query-gpu=clocks.current.graphics,utilization.gpu,clocks.max.graphics",
-                 "--format=csv,noheader,nounits", "--id=0"],
-                check=False, capture_output=True, text=True, timeout=2,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return None, None, None
-        lines = result.stdout.strip().splitlines()
-        if result.returncode != 0 or len(lines) != 1:
-            return None, None, None
-        fields = lines[0].split(",")
-        if len(fields) != 3:
-            return None, None, None
-        return _number(fields[0], 10_000), _number(fields[1], 100), _number(fields[2], 10_000)
+        if self._nvidia_reader is None:
+            self._nvidia_reader = NvidiaTelemetryReader()
+        return self._nvidia_reader.read_gpu_metrics()
 
     def read(self) -> ResourceMetrics:
         percent = self._cpu_percent()

@@ -28,9 +28,9 @@ def control_status(
     if busy:
         label = "Đang chuyển profile" if is_vi else "Switching profile"
         busy_detail = (
-            "Máy có thể khựng khi đổi profile. Đợi xác minh hoặc phục hồi hoàn tất; không gửi thêm lệnh."
+            "Đang đổi profile; vui lòng đợi hoàn tất."
             if is_vi
-            else "System may stutter during profile change. Wait for verification or recovery; do not send more commands."
+            else "Switching profile; please wait."
         )
         return ControlStatus("busy", label, busy_detail, False, selected)
     if selected:

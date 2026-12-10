@@ -3,8 +3,6 @@ from __future__ import annotations
 import platform
 import math
 import re
-import shutil
-import subprocess
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -22,11 +20,6 @@ from .models import (
 
 
 _CHANNEL_RE = re.compile(r"^(?:fan|temp)(\d+)_")
-_NVIDIA_TEMPERATURE_COMMAND = (
-    "nvidia-smi",
-    "--query-gpu=temperature.gpu",
-    "--format=csv,noheader,nounits",
-)
 
 
 def _read_text(path: Path) -> str | None:
@@ -58,41 +51,12 @@ def _channels(root: Path, pattern: str) -> list[int]:
 
 
 def _read_nvidia_temperatures() -> tuple[Temperature, ...]:
-    """Read GPU temperatures from NVML through nvidia-smi, when available.
-
-    Some x17 R1 firmware/driver combinations label a WMI channel as GPU while
-    reporting an impossible value (for example 2 °C).  NVIDIA is the
-    authoritative source for an enabled NVIDIA dGPU, and the command is
-    diagnostic/read-only.  Absence or failure deliberately degrades to no
-    NVIDIA sample so ordinary sysfs telemetry remains available.
-    """
-
-    if shutil.which("nvidia-smi") is None:
-        return ()
+    """Delegate default NVIDIA temperature reads to NvidiaTelemetryReader."""
     try:
-        completed = subprocess.run(
-            _NVIDIA_TEMPERATURE_COMMAND,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+        from .nvidia_telemetry import NvidiaTelemetryReader
+    except ImportError:
         return ()
-    if completed.returncode != 0:
-        return ()
-
-    temperatures: list[Temperature] = []
-    for index, value in enumerate(completed.stdout.splitlines()):
-        try:
-            celsius = float(value.strip())
-        except ValueError:
-            continue
-        if not 0 <= celsius <= 125:
-            continue
-        label = "GPU" if len(completed.stdout.splitlines()) == 1 else f"GPU {index}"
-        temperatures.append(Temperature(index + 1, label, celsius, "NVIDIA NVML"))
-    return tuple(temperatures)
+    return NvidiaTelemetryReader().read_temperatures()
 
 
 class HardwareBackend:

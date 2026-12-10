@@ -21,7 +21,7 @@ if [[ -f /usr/lib/alienware-control-center/fan-control-verified.json ]]; then
   cp -a -- /usr/lib/alienware-control-center/fan-control-verified.json "$BACKUP_DIR/deployment-record"
 fi
 echo "Previous files backed up: $BACKUP_DIR"
-for module in fan_policy fan_session fan_hardware fan_helper fan_integrity fan_experimental; do
+for module in helper_integrity fan_policy fan_session fan_hardware fan_helper fan_integrity fan_experimental; do
   install -m 0644 "$PROJECT_DIR/src/awcc_linux/$module.py" "$LIB_DIR/$module.py"
 done
 install -m 0755 "$PROJECT_DIR/data/awcc-fan-helper" /usr/libexec/awcc-fan-helper

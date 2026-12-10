@@ -6,6 +6,18 @@ hiển thị trạng thái bốn quạt AWCC và điều khiển thermal profile
 
 ## Trạng thái
 
+### Trạng thái hiện tại (cập nhật 05/11/2026)
+
+- **Cổng điều khiển quạt production**: **VẪN ĐÓNG NGHIÊM NGẶT**. `fan-control-verified.json` không tồn tại; `fan_deployment_reason()` luôn khóa các phiên điều khiển quạt production. Chưa có bản ghi xác nhận an toàn phần cứng end-to-end cho đúng payload đang chạy. Không coi kết quả unit test, build thành công hay fan-boost read-back là kiểm chứng phần cứng.
+- **Hệ thống đèn LED AlienFX**:
+  - Controller thân máy `187c:0550` (AlienFX API-v4) và bàn phím `0d62:babc` (API-v5).
+  - Bàn phím Darfon BABC: Mapping đã có bằng chứng ảnh chụp thực tế (`research/results/keyboard-led-unique-136-2026-10-30.png`) cho 84 LED phím độc lập. Phím Space vật lý được xác nhận không có LED (`null` trong ma trận).
+  - Vùng thân máy (Chassis): Vành Stadium phía sau gồm đúng 10 zone vật lý (ID 10–19 theo chiều kim đồng hồ); Logo Alien (ID 1); Nút nguồn (ID 0). Logo Morph đã được xác minh bằng mắt thực tế trên slot RAM tạm `0xFFFF`; các effect Stadium/API-v4 còn cần được xem là khả năng triển khai cho đến khi có bằng chứng phần cứng riêng. Bàn phím và thân máy có stream helper được rào chắn. Xem [AI handoff LED](docs/AI_HANDOFF_LED_2026-10-30.md).
+- **Bộ kiểm thử no-write**: Đạt **650 tests, 0 lỗi, 0 skipped** (chạy bằng `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -B -m unittest discover -s tests -v`). Bộ test hoàn toàn không ghi phần cứng.
+- **Phân biệt bằng chứng lịch sử**: Các báo cáo phase ghi ngày trong `docs/` là bằng chứng lịch sử tại từng thời điểm thử nghiệm, không đại diện cho trạng thái hiện tại của máy nếu chưa kiểm tra đọc-chỉ (read-only preflight).
+
+### Lịch sử các đợt thử nghiệm
+
 Có nút tròn **BOOST / MAX SPEED**,ở giữa dưới4 đồng hồ trang Quạt:
 gửi mức SMM cao nhất tới4 kênh,không Custom/lặp lệnh/hậu kiểm RPM. BIOS có
 thể tự đổi tốc độ lại. **Đã cài helper/desktop,chưa thử ghi phần cứng**;không mở
@@ -105,14 +117,13 @@ không mô tả trạng thái cài đặt hiện tại của một máy khác.
 
 ## Tính năng
 
-- Tab LED có studio phối màu và hiệu ứng xem trước: từng phím, nút nguồn, logo
-  Alien ID1 và10 vùng Stadium thật ID10–19 theo chiều kim đồng hồ; không có
-  Touchpad LED. Lưu/mở một bản nháp có tên trên máy và không tự áp màu khi
-  khởi động. Source có đường gửi thủ công đúng một frame cho 84 vùng bàn phím,
-  logo hoặc Stadium; Space/nút nguồn không được suy diễn mapping và hiệu ứng
-  30FPS không stream xuống HID. Helper/desktop đã được cài sau khi sao lưu và
-  kiểm tra hash;quá trình cài đặt không gửi frame LED.
-  Xem [phạm vi giao diện](docs/LED_UI_DESIGN.md).
+- Tab LED có studio phối màu và hiệu ứng AlienFX cho toàn bộ hệ thống:
+  - Bàn phím BABC: Điều khiển 84 phím độc lập (đã có bằng chứng ảnh thực tế; phím Space không có LED).
+  - Thân máy (Chassis): 10 zone Stadium (ID 10–19 theo chiều kim đồng hồ), nút nguồn (ID 0), logo Alien (ID 1); không có Touchpad LED.
+  - Hiệu ứng vi điều khiển API-v4 (Morph, Breathing, Spectrum, Rainbow Wave) chạy trực tiếp trên vi điều khiển thân máy (RAM tạm slot `0xFFFF`, 0% CPU).
+  - Truyền phát thời gian thực (Live Streaming) cho bàn phím và thân máy qua helper có giới hạn độ dài dòng JSONL và kiểm tra vùng hợp lệ.
+  - Hỗ trợ lưu/mở bản nháp phối màu cục bộ, đồng bộ màu theo thermal profile.
+  Xem [phạm vi giao diện](docs/LED_UI_DESIGN.md) và [AI handoff LED](docs/AI_HANDOFF_LED_2026-10-30.md).
 
 - Cuộn không bị kéo ngược khi telemetry cập nhật; biểu đồ dùng lại texture giữa các mẫu.
 - Giao diện gaming với nền đen xanh, viền neon theo màu nhấn, menu nổi bật
@@ -154,12 +165,12 @@ chạy dưới user thường; không dùng sudo để mở app.
 
 ~~~bash
 ./run.sh
-PYTHONPATH=src python3 -m unittest discover -s tests -q
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -B -m unittest discover -s tests -v
 ~~~
 
 Suite dùng sysfs giả và child process giả; nó không gửi lệnh điều khiển phần
-cứng. Trên workspace có dữ liệu firmware cục bộ, lần kiểm tra gần nhất đạt
-**463 tests, 0 lỗi, 0 skipped** (chi tiết trong `PROJECT_STATUS.md`). Bản clone không có ACPI dump riêng của máy sẽ
+cứng. Trên workspace có dữ liệu firmware cục bộ, bộ test no-write hiện tại đạt
+**650 tests, 0 lỗi, 0 skipped** (chi tiết trong `PROJECT_STATUS.md`). Bản clone không có ACPI dump riêng của máy sẽ
 skip một test đối chiếu bảng DSDT; các test giao diện còn tùy display/GTK sẵn
 có. Xem [nguồn nghiên cứu và dữ liệu cục bộ](research/README.md).
 
@@ -195,8 +206,9 @@ Kiểm kê controller LED chỉ từ sysfs, không mở HID hay gửi lệnh đ�
 python3 -B tools/check-led-devices.py
 ~~~
 
-Đã thấy controller thân máy `187c:0550` và bàn phím `0d62:babc`; mapping LED
-vẫn chưa xác minh. Xem [bằng chứng và bước tiếp](docs/LED_DISCOVERY_2026-10-28.md).
+Trong báo cáo discovery lịch sử đã thấy controller thân máy `187c:0550` và bàn
+phím `0d62:babc`; mapping khi đó chưa xác minh. Mapping hiện tại có bằng chứng
+ảnh riêng ở phần Trạng thái. Xem [bằng chứng và bước tiếp](docs/LED_DISCOVERY_2026-10-28.md).
 
 Nếu source mới không khớp helper hệ thống, các nút cần helper sẽ không khả dụng.
 Production fan-control còn yêu cầu bản ghi xác nhận đúng hardware/payload; repo

@@ -119,6 +119,8 @@ class NativeFanPortTests(unittest.TestCase):
         self.port.fence = root / "fenced"
         self.port.recovering = root / "recovering"
         self.port.verified = root / "verified"
+        self.port._reserve_recovery_resources()
+        self.addCleanup(self.port._recovery_flags.close)
         self.port.custom_deadline = root / "custom.deadline"
         self.port.heartbeat_deadline = root / "heartbeat.deadline"
         self.port.startup_deadline = root / "startup.deadline"
@@ -380,6 +382,20 @@ finally:
         self.assertTrue(self.port.recover())
         self.assertEqual(self.port.snapshot.call_count, 4)
 
+    def test_recovery_survives_enospc_creating_runtime_markers(self):
+        self.port.locked = fan_hardware.NativeFanPort.locked.__get__(self.port)
+        self.assertTrue((self.port.directory / "recovery.lock").is_file())
+        self.port._set_daemon = Mock()
+        self.port._verify_pair = Mock(return_value=True)
+        self.port._write = Mock()
+        self.port.snapshot = Mock(return_value=snapshot("performance"))
+        self.port.daemon = Mock(return_value="performance")
+        with patch.object(Path, "touch", side_effect=OSError(28, "No space")), patch.object(fan_hardware.time, "sleep"):
+            self.assertTrue(self.port.recover())
+            self.assertTrue(self.port._marked(self.port.fence))
+            self.assertTrue(self.port._marked(self.port.verified))
+            self.assertEqual(self.port._write.call_count, 4)
+
     def test_failed_bridge_never_restores_zero_into_custom_or_cancels_guardian(self):
         self.port._set_daemon = Mock()
         self.port._verify_pair = Mock(return_value=False)
@@ -415,6 +431,22 @@ finally:
             self.assertTrue(self.port.fence.exists())
             kill.assert_called_once_with(123, fan_hardware.signal.SIGTERM)
             self.port.recover.assert_called_once()
+
+    def test_guardian_retries_failed_parent_restore_when_runtime_is_full(self):
+        self.port.audit_fd = 123
+        with patch.object(self.port, "publish_deadline", side_effect=OSError(28, "No space")), \
+                patch.object(fan_hardware.os, "waitpid") as wait, patch.object(fan_hardware.os, "close"):
+            self.assertFalse(self.port.finish())
+            wait.assert_called_once_with(456, 0)
+        with patch.object(fan_hardware.os, "setsid"), patch.object(fan_hardware.signal, "signal"), \
+                patch.object(fan_hardware.os, "getppid", return_value=123), \
+                patch.object(fan_hardware.os, "kill"), patch.object(Path, "touch", side_effect=OSError(28, "No space")), \
+                patch.object(self.port, "recover") as recover, \
+                patch.object(fan_hardware.os, "_exit", side_effect=ExitGuardian):
+            with self.assertRaises(ExitGuardian):
+                self.port._watchdog(123)
+            recover.assert_called_once()
+            self.assertTrue(self.port._marked(self.port.fence))
 
     def test_failed_parent_restore_requests_guardian_and_waits(self):
         self.port.audit_fd = 123

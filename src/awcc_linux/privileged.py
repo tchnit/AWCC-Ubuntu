@@ -25,6 +25,7 @@ class ClientResult:
     ok: bool
     message: str
     final_profile: str | None = None
+    applied_regions: tuple[str, ...] = ()
 
 
 class ProfileClient:
@@ -34,22 +35,19 @@ class ProfileClient:
 
     @property
     def available(self) -> bool:
-        try:
-            metadata = self.helper_path.stat()
-        except OSError:
-            return False
-        unsafe_write_bits = stat.S_IWGRP | stat.S_IWOTH
-        return (
-            self.helper_path.is_file()
-            and metadata.st_uid == 0
-            and not metadata.st_mode & unsafe_write_bits
-            and os.access(self.helper_path, os.X_OK)
-            and helper_payload_reason() is None
-        )
+        return self.unavailable_reason is None
 
     @property
-    def unavailable_reason(self) -> str:
-        return helper_payload_reason() or "Privileged helper chưa khả dụng hoặc quyền file không hợp lệ."
+    def unavailable_reason(self) -> str | None:
+        try:
+            metadata = self.helper_path.lstat()
+        except OSError:
+            return "Privileged helper chưa khả dụng hoặc quyền file không hợp lệ."
+        if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0
+                or metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+                or not os.access(self.helper_path, os.X_OK)):
+            return "Privileged helper chưa khả dụng hoặc quyền file không hợp lệ."
+        return helper_payload_reason()
 
     def set_profile(
         self,

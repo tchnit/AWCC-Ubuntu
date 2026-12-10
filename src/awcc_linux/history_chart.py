@@ -187,9 +187,9 @@ class TimeSeriesChart(Gtk.Box):
         self.history = history
         self.title = title
         self.stale = False
-        heading = Gtk.Label(label=title, xalign=0)
-        heading.add_css_class("heading")
-        self.append(heading)
+        self.heading = Gtk.Label(label=title, xalign=0)
+        self.heading.add_css_class("heading")
+        self.append(self.heading)
         self.plot = HistoryPlot(history, name, unit, sources)
         self.append(self.plot)
         self.legend = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE)
@@ -281,6 +281,7 @@ class ResourceMonitor(Gtk.Box):
             chart.language = lang
             chart.plot.language = lang
             chart.title = titles.get(lang, titles["vi"]).get(name, chart.title)
+            chart.heading.set_text(chart.title)
         self.refresh(self.stale)
 
     def refresh(self, stale: bool) -> None:

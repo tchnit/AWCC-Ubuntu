@@ -16,28 +16,19 @@ import time
 
 from .led_effects import (
     build_breathing_packets,
+    build_composite_session_packets,
     build_morph_packets,
     build_pulse_packets,
     build_rainbow_packets,
     build_spectrum_packets,
+    build_zone_actions,
 )
 
-COMMAND = "test-lid-cyan-3s-violet-fallback"
-CONTROL_OUTPUT_COMMAND = "test-lid-control-output-cyan-3s-violet-fallback"
-SESSION_COMMAND = "test-api4-session-lid-cyan-3s-violet-fallback"
-POWER_COMMAND = "test-api4-power-cyan-3s-violet-fallback"
-RGB_COMMAND = "test-api4-front-logo-rgb-2s-violet-fallback"
-STADIUM_COMMAND = "test-api4-stadium-10-19-red-sweep-violet-logo-fallback"
-STADIUM_PALETTE_COMMAND = "test-api4-stadium-10-19-fixed-palette"
-LOGO_MORPH_COMMAND = "test-api4-logo-red-blue-morph-no-recovery"
-POWER_MORPH_COMMAND = "test-api4-power-red-blue-morph-no-recovery"
-LOGO_RED_GREEN_MORPH_COMMAND = "test-api4-logo-red-green-morph-no-recovery"
-POWER_RED_GREEN_MORPH_COMMAND = "test-api4-power-red-green-morph-no-recovery"
 APPLY_COMMAND = "apply-chassis-frame"
 EFFECT_COMMAND = "apply-chassis-effect"
 STREAM_COMMAND = "stream-chassis-frames"
+MAX_STREAM_LINE_BYTES = 4_096
 CYAN = (32, 96, 128)
-VIOLET = (96, 64, 128)
 RED = (128, 0, 0)
 GREEN = (0, 128, 0)
 BLUE = (0, 0, 128)
@@ -48,14 +39,6 @@ STADIUM_PALETTE = (
     (19, (128, 128, 128)),
 )
 DESCRIPTOR_HASH = "820072bd2329c68c6bb5c3c07272778a63fb8f0c999bcf4cb355e7167eb6c1b1"
-
-
-def packet(rgb, zone=1):
-    if rgb not in (CYAN, VIOLET, RED, GREEN, BLUE, *(rgb for _zone, rgb in STADIUM_PALETTE)):
-        raise ValueError("Only the fixed trial colors are allowed.")
-    if zone not in (0, 1, *range(10, 20)):
-        raise ValueError("Only the reviewed chassis trial zones are allowed.")
-    return bytes((0, 3, 0x27, *rgb, 0, 1, zone)) + bytes(25)
 
 
 def applied_packet(rgb, zone):
@@ -83,38 +66,6 @@ def control_packet(kind):
     return bytes((0, 3, 0x21, 0, kind, 0xff, 0xff)) + bytes(27)
 
 
-def logo_morph_packets(zone=1, color_a=(255, 0, 0), color_b=(0, 0, 255)):
-    """Fixed volatile API-v4 morph; no save/default/startup opcode."""
-    if zone not in (0, 1):
-        raise ValueError("Only verified power (0) and logo (1) zones are allowed.")
-    def padded(values):
-        return bytes(values) + bytes(34 - len(values))
-
-    actions = (
-        2, 7, 0xCF, 0, 0x64, *color_a,
-        2, 7, 0xCF, 0, 0x64, *color_b,
-    )
-    return (
-        control_packet(4),
-        control_packet(1),
-        padded((0, 3, 0x23, 1, 0, 1, zone)),
-        padded((0, 3, 0x24, *actions)),
-        control_packet(3),
-    )
-
-
-def power_morph_packets():
-    return logo_morph_packets(zone=0)
-
-
-def logo_red_green_morph_packets():
-    return logo_morph_packets(zone=1, color_a=(255, 0, 0), color_b=(0, 255, 0))
-
-
-def power_red_green_morph_packets():
-    return logo_morph_packets(zone=0, color_a=(255, 0, 0), color_b=(0, 255, 0))
-
-
 
 
 def protected_fd(path, flags, mode=0o600):
@@ -131,9 +82,8 @@ def protected_fd(path, flags, mode=0o600):
 
 def find_device(sys_root=Path("/sys")):
     if ((sys_root / "class/dmi/id/product_name").read_text().strip() != "Alienware x17 R1"
-            or (sys_root / "class/dmi/id/bios_version").read_text().strip() != "1.27.0"
-            or os.uname().release != "7.0.0-38-generic"):
-        raise RuntimeError("Machine/BIOS/kernel differs from the reviewed trial.")
+            or (sys_root / "class/dmi/id/bios_version").read_text().strip() != "1.27.0"):
+        raise RuntimeError("Machine/BIOS differs from the reviewed hardware.")
     candidates = []
     for node in (sys_root / "class/hidraw").iterdir():
         if not re.fullmatch(r"hidraw[0-9]+", node.name):
@@ -189,18 +139,6 @@ class ChassisPort:
             self.close()
             raise
 
-    def set_color(self, rgb):
-        value = packet(rgb)
-        if os.write(self.fd, value) != len(value):
-            raise RuntimeError("Short HID write; no retry.")
-        response = b""
-        if select.select([self.fd], [], [], .2)[0]:
-            response = os.read(self.fd, 64)
-        return dict(host_write_bytes=34, input_report_hex=response.hex(), color_verified=False)
-
-    def set_color_control_output(self, rgb):
-        return self.send_control_output(packet(rgb))
-
     def send_control_output(self, report, timeout=0.0):
         value = bytearray(report)
         # HIDIOCSOUTPUT(34): SET_REPORT OUTPUT over USB control endpoint.
@@ -218,25 +156,6 @@ class ChassisPort:
         value = bytearray(34)
         returned = fcntl.ioctl(self.fd, 0xC022480A, value, True)  # HIDIOCGINPUT(34)
         return dict(ioctl_return=returned, status_code=value[2], input_report_hex=value.hex())
-
-    def set_session_color(self, rgb, deadline, zone=1):
-        acknowledgements = []
-        for report in (control_packet(4), control_packet(1), packet(rgb, zone), control_packet(3)):
-            if time.monotonic() >= deadline:
-                raise RuntimeError("LED session deadline exceeded.")
-            acknowledgements.append(self.send_control_output(report))
-        return acknowledgements
-
-    def set_session_colors(self, colors, deadline):
-        reports = [control_packet(4), control_packet(1)]
-        reports.extend(packet(rgb, zone) for zone, rgb in colors)
-        reports.append(control_packet(3))
-        acknowledgements = []
-        for report in reports:
-            if time.monotonic() >= deadline:
-                raise RuntimeError("LED session deadline exceeded.")
-            acknowledgements.append(self.send_control_output(report))
-        return acknowledgements
 
     def set_applied_colors(self, colors, deadline):
         color_groups = {}
@@ -271,38 +190,6 @@ class ChassisPort:
             acknowledgements.append(self.send_control_output(report))
         return acknowledgements
 
-    def set_logo_morph(self, deadline):
-        acknowledgements = []
-        for report in logo_morph_packets():
-            if time.monotonic() >= deadline:
-                raise RuntimeError("LED morph deadline exceeded.")
-            acknowledgements.append(self.send_control_output(report))
-        return acknowledgements
-
-    def set_power_morph(self, deadline):
-        acknowledgements = []
-        for report in power_morph_packets():
-            if time.monotonic() >= deadline:
-                raise RuntimeError("LED morph deadline exceeded.")
-            acknowledgements.append(self.send_control_output(report))
-        return acknowledgements
-
-    def set_logo_red_green_morph(self, deadline):
-        acknowledgements = []
-        for report in logo_red_green_morph_packets():
-            if time.monotonic() >= deadline:
-                raise RuntimeError("LED morph deadline exceeded.")
-            acknowledgements.append(self.send_control_output(report))
-        return acknowledgements
-
-    def set_power_red_green_morph(self, deadline):
-        acknowledgements = []
-        for report in power_red_green_morph_packets():
-            if time.monotonic() >= deadline:
-                raise RuntimeError("LED morph deadline exceeded.")
-            acknowledgements.append(self.send_control_output(report))
-        return acknowledgements
-
     def set_effect_packets(self, packets, deadline):
         acknowledgements = []
         for report in packets:
@@ -317,212 +204,57 @@ class ChassisPort:
             self.fd = None
 
 
-def trial(port, sleep=time.sleep, emit=lambda event: None, set_color=None):
-    if set_color is None:
-        set_color = port.set_color
-    def notify(event):
-        try:
-            emit(event)
-        except OSError:
-            pass  # Lost client/log output must not prevent fallback.
-    result = dict(operation="led-lid-trial", target_candidate=1, color_verified=False,
-                  original_state_restored=False, fallback_sent=False, error="")
-    attempted = False
-    try:
-        notify(dict(event="cyan-attempt", rgb=CYAN))
-        attempted = True
-        result["cyan_ack"] = set_color(CYAN)
-        notify(dict(event="cyan-host-ack", detail=result["cyan_ack"]))
-        sleep(3)
-    except (Exception, KeyboardInterrupt) as exc:
-        result["error"] = str(exc) or type(exc).__name__
-    finally:
-        if attempted:
-            # Do not interrupt the process responsible for attempting fallback.
-            notify(dict(event="violet-fallback-attempt", rgb=VIOLET))
-            try:
-                result["fallback_ack"] = set_color(VIOLET)
-                result["fallback_sent"] = True
-            except (Exception, KeyboardInterrupt) as exc:
-                result["error"] += f" Fallback failed: {exc}"
-    return result
-
-
-def api4_session_trial(port, sleep=time.sleep, emit=lambda event: None, monotonic=time.monotonic):
-    def notify(event):
-        try:
-            emit(event)
-        except OSError:
-            pass
-    result = dict(operation="led-api4-session-trial", target_candidate=1,
-                  color_verified=False, original_state_restored=False,
-                  fallback_sent=False, error="")
-    attempted = False
-    try:
-        result["initial_status"] = port.status()
-        if result["initial_status"]["status_code"] == 34:
-            raise RuntimeError("Controller reports API v4 busy status 34.")
-        notify(dict(event="cyan-session-attempt", rgb=CYAN))
-        attempted = True
-        result["cyan_ack"] = port.set_session_color(CYAN, monotonic() + 3)
-        sleep(3)
-    except (Exception, KeyboardInterrupt) as exc:
-        result["error"] = str(exc) or type(exc).__name__
-    finally:
-        if attempted:
-            notify(dict(event="violet-session-fallback-attempt", rgb=VIOLET))
-            try:
-                result["fallback_ack"] = port.set_session_color(VIOLET, monotonic() + 3)
-                result["fallback_sent"] = True
-            except (Exception, KeyboardInterrupt) as exc:
-                result["error"] += f" Fallback failed: {exc}"
-    return result
-
-
-def api4_power_trial(port, sleep=time.sleep, emit=lambda event: None, monotonic=time.monotonic):
-    def notify(event):
-        try:
-            emit(event)
-        except OSError:
-            pass
-    result = dict(operation="led-api4-power-button-trial", target_candidate=0,
-                  color_verified=False, original_state_restored=False,
-                  fallback_sent=False, error="")
-    attempted = False
-    try:
-        result["initial_status"] = port.status()
-        if result["initial_status"]["status_code"] == 34:
-            raise RuntimeError("Controller reports API v4 busy status 34.")
-        notify(dict(event="cyan-power-session-attempt", zone=0, rgb=CYAN))
-        attempted = True
-        result["cyan_ack"] = port.set_session_color(CYAN, monotonic() + 3, zone=0)
-        sleep(3)
-    except (Exception, KeyboardInterrupt) as exc:
-        result["error"] = str(exc) or type(exc).__name__
-    finally:
-        if attempted:
-            notify(dict(event="violet-power-fallback-attempt", zone=0, rgb=VIOLET))
-            try:
-                result["fallback_ack"] = port.set_session_color(VIOLET, monotonic() + 3, zone=0)
-                result["fallback_sent"] = True
-            except (Exception, KeyboardInterrupt) as exc:
-                result["error"] += f" Fallback failed: {exc}"
-    return result
-
-
-def api4_rgb_trial(port, sleep=time.sleep, emit=lambda event: None, monotonic=time.monotonic):
-    def notify(event):
-        try:
-            emit(event)
-        except OSError:
-            pass
-    result = dict(operation="led-api4-front-logo-rgb-trial", target_candidate=1,
-                  color_verified=False, original_state_restored=False,
-                  fallback_sent=False, phases=[], error="")
-    attempted = False
-    try:
-        result["initial_status"] = port.status()
-        if result["initial_status"]["status_code"] == 34:
-            raise RuntimeError("Controller reports API v4 busy status 34.")
-        for name, rgb in (("red", RED), ("green", GREEN), ("blue", BLUE)):
-            notify(dict(event=f"{name}-session-attempt", rgb=rgb))
-            attempted = True
-            result["phases"].append(dict(name=name,
-                                          ack=port.set_session_color(rgb, monotonic() + 3)))
-            sleep(2)
-    except (Exception, KeyboardInterrupt, OSError) as exc:
-        result["error"] = str(exc) or type(exc).__name__
-    finally:
-        if attempted:
-            notify(dict(event="violet-session-fallback-attempt", rgb=VIOLET))
-            try:
-                result["fallback_ack"] = port.set_session_color(VIOLET, monotonic() + 3)
-                result["fallback_sent"] = True
-            except (Exception, KeyboardInterrupt) as exc:
-                result["error"] += f" Fallback failed: {exc}"
-    return result
-
-
-def api4_stadium_trial(port, sleep=time.sleep, emit=lambda event: None, monotonic=time.monotonic):
-    def notify(event):
-        try:
-            emit(event)
-        except OSError:
-            pass
-    result = dict(operation="led-api4-stadium-zone-sweep", zones=list(range(10, 20)),
-                  color_verified=False, original_state_restored=False,
-                  fallback_sent=False, phases=[], error="")
-    attempted = False
-    try:
-        result["initial_status"] = port.status()
-        if result["initial_status"]["status_code"] == 34:
-            raise RuntimeError("Controller reports API v4 busy status 34.")
-        for zone in range(10, 20):
-            notify(dict(event="stadium-zone-attempt", zone=zone, rgb=RED))
-            attempted = True
-            result["phases"].append(dict(zone=zone,
-                                          ack=port.set_session_color(RED, monotonic() + 3, zone)))
-            sleep(2)
-    except (Exception, KeyboardInterrupt) as exc:
-        result["error"] = str(exc) or type(exc).__name__
-    finally:
-        if attempted:
-            notify(dict(event="violet-logo-fallback-attempt", zone=1, rgb=VIOLET))
-            try:
-                result["fallback_ack"] = port.set_session_color(VIOLET, monotonic() + 3, 1)
-                result["fallback_sent"] = True
-            except (Exception, KeyboardInterrupt) as exc:
-                result["error"] += f" Fallback failed: {exc}"
-    return result
-
-
-def api4_stadium_palette_trial(port, emit=lambda event: None, monotonic=time.monotonic):
-    result = dict(operation="led-api4-stadium-fixed-palette",
-                  palette=[dict(zone=zone, rgb=rgb) for zone, rgb in STADIUM_PALETTE],
-                  color_verified=False, original_state_restored=False,
-                  palette_sent=False, fallback_sent=False, error="")
-    attempted = False
-    try:
-        result["initial_status"] = port.status()
-        if result["initial_status"]["status_code"] == 34:
-            raise RuntimeError("Controller reports API v4 busy status 34.")
-        try:
-            emit(dict(event="stadium-fixed-palette-attempt", palette=result["palette"]))
-        except OSError:
-            pass
-        attempted = True
-        result["palette_ack"] = port.set_session_colors(STADIUM_PALETTE, monotonic() + 5)
-        result["palette_sent"] = True
-    except (Exception, KeyboardInterrupt) as exc:
-        result["error"] = str(exc) or type(exc).__name__
-        if attempted:
-            try:
-                emit(dict(event="violet-logo-fallback-attempt", zone=1, rgb=VIOLET))
-            except OSError:
-                pass
-            try:
-                result["fallback_ack"] = port.set_session_color(VIOLET, monotonic() + 3, 1)
-                result["fallback_sent"] = True
-            except (Exception, KeyboardInterrupt) as fallback_exc:
-                result["error"] += f" Fallback failed: {fallback_exc}"
-    return result
-
-
 ALL_CHASSIS_ZONES = (0, 1, *range(10, 20))
+
+
+def unique_json_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate LED payload key.")
+        result[key] = value
+    return result
+
+
+def read_latest_stream_line(stream, max_bytes: int, too_large_msg: str) -> str | None:
+    """Read the newest queued non-empty stream line; return None on EOF or STOP/QUIT/EXIT."""
+    while True:
+        line = stream.readline(max_bytes + 1)
+        if len(line) > max_bytes:
+            raise ValueError(too_large_msg)
+        if not line:
+            return None
+        line = line.strip()
+        if not line:
+            continue
+        if line in ("STOP", "QUIT", "EXIT"):
+            return None
+        if hasattr(stream, "fileno"):
+            while True:
+                try:
+                    ready = bool(select.select([stream], [], [], 0.0)[0])
+                except (OSError, ValueError):
+                    break
+                if not ready:
+                    break
+                next_line = stream.readline(max_bytes + 1)
+                if len(next_line) > max_bytes:
+                    raise ValueError(too_large_msg)
+                if not next_line:
+                    break
+                next_stripped = next_line.strip()
+                if next_stripped in ("STOP", "QUIT", "EXIT"):
+                    return None
+                if next_stripped:
+                    line = next_stripped
+        return line
 
 
 def _read_applied_colors(stream):
     raw = stream.read(4097)
     if len(raw) > 4096:
         raise ValueError("LED payload is too large.")
-    def object_pairs(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("Duplicate LED payload key.")
-            result[key] = value
-        return result
-    data = json.loads(raw, object_pairs_hook=object_pairs)
+    data = json.loads(raw, object_pairs_hook=unique_json_pairs)
     if set(data) != {"colors"} or type(data["colors"]) is not list:
         raise ValueError("Invalid LED payload schema.")
     colors = tuple((item[0], tuple(item[1:])) for item in data["colors"]
@@ -530,25 +262,18 @@ def _read_applied_colors(stream):
     if len(colors) != len(data["colors"]):
         raise ValueError("Invalid LED color entry.")
     zones = tuple(zone for zone, _rgb in colors)
-    if zones not in ((0,), (1,), tuple(range(10, 20)), ALL_CHASSIS_ZONES):
+    valid_regions = tuple(zone for zone in ALL_CHASSIS_ZONES
+                          if zone in zones)
+    if (not zones or zones != valid_regions
+            or (any(zone in zones for zone in range(10, 20))
+                and not all(zone in zones for zone in range(10, 20)))):
         raise ValueError("A complete reviewed chassis region is required.")
     for zone, rgb in colors:
         applied_packet(rgb, zone)
     return colors
 
 
-def _read_applied_effect(stream):
-    raw = stream.read(4097)
-    if len(raw) > 4096:
-        raise ValueError("LED effect payload is too large.")
-    def object_pairs(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("Duplicate LED payload key.")
-            result[key] = value
-        return result
-    data = json.loads(raw, object_pairs_hook=object_pairs)
+def _validate_single_effect_dict(data):
     allowed_keys = {"effect", "zone", "color", "color_b", "tempo"}
     if not isinstance(data, dict) or not set(data).issubset(allowed_keys) or "effect" not in data or "zone" not in data:
         raise ValueError("Invalid LED effect payload schema.")
@@ -557,13 +282,10 @@ def _read_applied_effect(stream):
         raise ValueError("Unsupported chassis effect type.")
     zone = data["zone"]
     stadium_tuple = tuple(range(10, 20))
-    if zone == "stadium" or zone == -1:
+    if zone == "stadium":
         valid_zone = stadium_tuple
-    elif isinstance(zone, (tuple, list)):
-        t_zone = tuple(zone)
-        if t_zone != stadium_tuple and any(type(z) is not int or z not in (0, 1, *range(10, 20)) for z in t_zone):
-            raise ValueError("Only verified power (0), logo (1), or stadium (10..19, 'stadium') zones are allowed for hardware effects.")
-        valid_zone = t_zone
+    elif isinstance(zone, (tuple, list)) and tuple(zone) == stadium_tuple:
+        valid_zone = stadium_tuple
     elif type(zone) is int and zone in (0, 1, *range(10, 20)):
         valid_zone = zone
     else:
@@ -582,6 +304,46 @@ def _read_applied_effect(stream):
     return dict(effect=effect, zone=valid_zone, color=tuple(color), color_b=tuple(color_b), tempo=tempo)
 
 
+def _read_applied_effect(stream):
+    raw = stream.read(4097)
+    if len(raw) > 4096:
+        raise ValueError("LED effect payload is too large.")
+    data = json.loads(raw, object_pairs_hook=unique_json_pairs)
+    if isinstance(data, dict) and "effects" in data:
+        allowed_top = {"effects", "static_colors", "effect"}
+        if not set(data).issubset(allowed_top) or type(data["effects"]) is not list or not (1 <= len(data["effects"]) <= 12):
+            raise ValueError("Invalid composite LED effect payload schema.")
+        effects = tuple(_validate_single_effect_dict(item) for item in data["effects"])
+        raw_static = data.get("static_colors", [])
+        if type(raw_static) is not list:
+            raise ValueError("Invalid static_colors list.")
+        static_colors = tuple(
+            (item[0], tuple(item[1:])) for item in raw_static
+            if type(item) is list and len(item) == 4
+        )
+        if len(static_colors) != len(raw_static):
+            raise ValueError("Invalid static color entry.")
+        for z, rgb in static_colors:
+            applied_packet(rgb, z)
+        # Dry-run packet assembly to reject duplicate/overlapping zones before opening hardware
+        build_composite_session_packets(effects, static_colors)
+        anim_zones = []
+        for item in effects:
+            for z, _act in build_zone_actions(item["zone"], item["effect"], item["color"], item["color_b"], item["tempo"]):
+                anim_zones.append(z)
+        primary_effect = data.get("effect", effects[-1]["effect"])
+        if primary_effect not in ("morph", "breathing", "spectrum", "pulse", "rainbow"):
+            raise ValueError("Unsupported primary effect type.")
+        return dict(
+            composite=True,
+            effects=effects,
+            static_colors=static_colors,
+            zone=anim_zones,
+            effect=primary_effect,
+        )
+    return _validate_single_effect_dict(data)
+
+
 def apply_effect(port, effect_params, monotonic=time.monotonic):
     result = dict(operation="chassis-apply-effect", zone=effect_params["zone"],
                   effect=effect_params["effect"], ack_count=0, color_verified=False, error="")
@@ -589,22 +351,27 @@ def apply_effect(port, effect_params, monotonic=time.monotonic):
         status = port.status()
         if status["status_code"] == 34:
             raise RuntimeError("Controller reports API v4 busy status 34.")
-        eff = effect_params["effect"]
-        z = effect_params["zone"]
-        c = effect_params["color"]
-        t = effect_params["tempo"]
-        if eff == "breathing":
-            packets = build_breathing_packets(z, c, tempo=t)
-        elif eff == "morph":
-            packets = build_morph_packets(z, c, effect_params["color_b"], tempo=t)
-        elif eff == "spectrum":
-            packets = build_spectrum_packets(z, tempo=t)
-        elif eff == "pulse":
-            packets = build_pulse_packets(z, c, tempo=t)
-        elif eff == "rainbow":
-            packets = build_rainbow_packets(z, tempo=t)
+        if effect_params.get("composite"):
+            packets = build_composite_session_packets(
+                effect_params["effects"], effect_params.get("static_colors", ())
+            )
         else:
-            raise ValueError(f"Unknown effect: {eff}")
+            eff = effect_params["effect"]
+            z = effect_params["zone"]
+            c = effect_params["color"]
+            t = effect_params["tempo"]
+            if eff == "breathing":
+                packets = build_breathing_packets(z, c, tempo=t)
+            elif eff == "morph":
+                packets = build_morph_packets(z, c, effect_params["color_b"], tempo=t)
+            elif eff == "spectrum":
+                packets = build_spectrum_packets(z, tempo=t)
+            elif eff == "pulse":
+                packets = build_pulse_packets(z, c, tempo=t)
+            elif eff == "rainbow":
+                packets = build_rainbow_packets(z, tempo=t)
+            else:
+                raise ValueError(f"Unknown effect: {eff}")
         result["ack_count"] = len(port.set_effect_packets(packets, monotonic() + 5))
     except (Exception, KeyboardInterrupt) as exc:
         result["error"] = str(exc) or type(exc).__name__
@@ -624,100 +391,38 @@ def apply_frame(port, colors, monotonic=time.monotonic):
     return result
 
 
-def stream_frames(port, stream=sys.stdin, monotonic=time.monotonic):
+def stream_frames(port, stream=sys.stdin, monotonic=time.monotonic, emit=lambda _event: None):
     result = dict(operation="chassis-stream-frames", frame_count=0, error="")
     try:
+        emit({"event": "ready", "stream": "chassis"})
         while True:
-            line = stream.readline()
-            if not line:
+            line = read_latest_stream_line(
+                stream, MAX_STREAM_LINE_BYTES, "Chassis LED stream frame is too large."
+            )
+            if line is None:
                 break
-            line = line.strip()
-            if not line:
-                continue
-            if line in ("STOP", "QUIT", "EXIT"):
-                break
-            if hasattr(stream, "fileno"):
-                try:
-                    while select.select([stream], [], [], 0.0)[0]:
-                        next_line = stream.readline()
-                        if not next_line:
-                            break
-                        line = next_line.strip()
-                        if line in ("STOP", "QUIT", "EXIT"):
-                            return result
-                except (OSError, ValueError):
-                    pass
             try:
                 data = json.loads(line)
                 if not isinstance(data, dict) or "colors" not in data:
                     continue
                 raw_colors = data["colors"]
+                if type(raw_colors) is not list:
+                    continue
                 colors = tuple((item[0], tuple(item[1:])) for item in raw_colors
                                if type(item) is list and len(item) == 4)
-                if len(colors) == len(raw_colors) and all(zone in (0, 1, *range(10, 20)) for zone, _ in colors):
-                    if hasattr(port, "set_stream_frame"):
-                        port.set_stream_frame(colors, monotonic() + 5.0)
-                    else:
-                        port.set_applied_colors(colors, monotonic() + 5.0)
-                    result["frame_count"] += 1
-            except Exception:
-                pass
-    except (Exception, KeyboardInterrupt) as exc:
-        result["error"] = str(exc) or type(exc).__name__
-    return result
-
-
-def api4_logo_morph_trial(port, monotonic=time.monotonic):
-    result = dict(operation="led-api4-logo-red-blue-morph", target=1,
-                  ack_count=0, effect_verified=False, recovery_requested=False,
-                  persistence_requested=False, error="")
-    try:
-        status = port.status()
-        if status["status_code"] == 34:
-            raise RuntimeError("Controller reports API v4 busy status 34.")
-        result["ack_count"] = len(port.set_logo_morph(monotonic() + 5))
-    except (Exception, KeyboardInterrupt) as exc:
-        result["error"] = str(exc) or type(exc).__name__
-    return result
-
-
-def api4_power_morph_trial(port, monotonic=time.monotonic):
-    result = dict(operation="led-api4-power-red-blue-morph", target=0,
-                  ack_count=0, effect_verified=False, recovery_requested=False,
-                  persistence_requested=False, error="")
-    try:
-        status = port.status()
-        if status["status_code"] == 34:
-            raise RuntimeError("Controller reports API v4 busy status 34.")
-        result["ack_count"] = len(port.set_power_morph(monotonic() + 5))
-    except (Exception, KeyboardInterrupt) as exc:
-        result["error"] = str(exc) or type(exc).__name__
-    return result
-
-
-def api4_logo_red_green_morph_trial(port, monotonic=time.monotonic):
-    result = dict(operation="led-api4-logo-red-green-morph", target=1,
-                  ack_count=0, effect_verified=False, recovery_requested=False,
-                  persistence_requested=False, error="")
-    try:
-        status = port.status()
-        if status["status_code"] == 34:
-            raise RuntimeError("Controller reports API v4 busy status 34.")
-        result["ack_count"] = len(port.set_logo_red_green_morph(monotonic() + 5))
-    except (Exception, KeyboardInterrupt) as exc:
-        result["error"] = str(exc) or type(exc).__name__
-    return result
-
-
-def api4_power_red_green_morph_trial(port, monotonic=time.monotonic):
-    result = dict(operation="led-api4-power-red-green-morph", target=0,
-                  ack_count=0, effect_verified=False, recovery_requested=False,
-                  persistence_requested=False, error="")
-    try:
-        status = port.status()
-        if status["status_code"] == 34:
-            raise RuntimeError("Controller reports API v4 busy status 34.")
-        result["ack_count"] = len(port.set_power_red_green_morph(monotonic() + 5))
+                zones = tuple(zone for zone, _rgb in colors)
+                if (len(colors) != len(raw_colors)
+                        or zones not in ((0,), (1,), tuple(range(10, 20)), ALL_CHASSIS_ZONES)):
+                    continue
+                for zone, rgb in colors:
+                    applied_packet(rgb, zone)
+            except (ValueError, TypeError, KeyError):
+                continue
+            if hasattr(port, "set_stream_frame"):
+                port.set_stream_frame(colors, monotonic() + 5.0)
+            else:
+                port.set_applied_colors(colors, monotonic() + 5.0)
+            result["frame_count"] += 1
     except (Exception, KeyboardInterrupt) as exc:
         result["error"] = str(exc) or type(exc).__name__
     return result
@@ -725,13 +430,8 @@ def api4_power_red_green_morph_trial(port, monotonic=time.monotonic):
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
-    if os.geteuid() != 0 or args not in (["check"], [COMMAND], [CONTROL_OUTPUT_COMMAND],
-                                         [SESSION_COMMAND], [POWER_COMMAND], [RGB_COMMAND],
-                                         [STADIUM_COMMAND], [STADIUM_PALETTE_COMMAND],
-                                         [LOGO_MORPH_COMMAND], [POWER_MORPH_COMMAND],
-                                         [LOGO_RED_GREEN_MORPH_COMMAND],
-                                         [POWER_RED_GREEN_MORPH_COMMAND], [APPLY_COMMAND],
-                                         [EFFECT_COMMAND], [STREAM_COMMAND]):
+    if os.geteuid() != 0 or args not in (["check"], [APPLY_COMMAND], [EFFECT_COMMAND],
+                                         [STREAM_COMMAND]):
         return 64
     lock = None
     port = None
@@ -741,6 +441,14 @@ def main(argv=None):
         deadline = time.monotonic() + 10
         colors = _read_applied_colors(sys.stdin) if args == [APPLY_COMMAND] else None
         effect_params = _read_applied_effect(sys.stdin) if args == [EFFECT_COMMAND] else None
+        if colors is not None and tuple(zone for zone, _ in colors) != ALL_CHASSIS_ZONES:
+            raise ValueError("Chassis state must include all zones before replacing the slot.")
+        if effect_params is not None:
+            if not effect_params.get("composite"):
+                raise ValueError("Chassis state must include all zones before replacing the slot.")
+            covered = set(effect_params["zone"]) | {zone for zone, _ in effect_params["static_colors"]}
+            if covered != set(ALL_CHASSIS_ZONES):
+                raise ValueError("Chassis state must include all zones before replacing the slot.")
         port = ChassisPort()
         if time.monotonic() >= deadline:
             raise RuntimeError("Preflight expired before any LED write.")
@@ -748,59 +456,18 @@ def main(argv=None):
             result = dict(operation="led-preflight", hardware_writes=False, mapping_verified=False)
         else:
             def interrupted(_number, _frame):
-                if args in ([APPLY_COMMAND], [EFFECT_COMMAND], [LOGO_MORPH_COMMAND],
-                            [POWER_MORPH_COMMAND], [LOGO_RED_GREEN_MORPH_COMMAND],
-                            [POWER_RED_GREEN_MORPH_COMMAND], [STREAM_COMMAND]):
-                    raise RuntimeError("Interrupted; automatic recovery was not requested.")
-                raise RuntimeError("Interrupted; attempting violet fallback.")
-            def emit(event):
-                if event["event"] in ("violet-fallback-attempt", "violet-session-fallback-attempt",
-                                      "violet-logo-fallback-attempt", "violet-power-fallback-attempt"):
-                    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-                        signal.signal(number, signal.SIG_IGN)
-                print(json.dumps(event), flush=True)
+                raise RuntimeError("Interrupted; automatic recovery was not requested.")
             for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
                 signal.signal(number, interrupted)
-            if args == [LOGO_MORPH_COMMAND]:
-                result = api4_logo_morph_trial(port)
-                result["transport"] = "api4-control-session"
-            elif args == [LOGO_RED_GREEN_MORPH_COMMAND]:
-                result = api4_logo_red_green_morph_trial(port)
-                result["transport"] = "api4-control-session"
-            elif args == [POWER_MORPH_COMMAND]:
-                result = api4_power_morph_trial(port)
-                result["transport"] = "api4-control-session"
-            elif args == [POWER_RED_GREEN_MORPH_COMMAND]:
-                result = api4_power_red_green_morph_trial(port)
-                result["transport"] = "api4-control-session"
-            elif args == [APPLY_COMMAND]:
+            if args == [APPLY_COMMAND]:
                 result = apply_frame(port, colors)
                 result["transport"] = "api4-control-session"
             elif args == [EFFECT_COMMAND]:
                 result = apply_effect(port, effect_params)
                 result["transport"] = "api4-control-session"
-            elif args == [STREAM_COMMAND]:
-                result = stream_frames(port, sys.stdin)
-                result["transport"] = "api4-control-session"
-            elif args == [STADIUM_PALETTE_COMMAND]:
-                result = api4_stadium_palette_trial(port, emit=emit)
-                result["transport"] = "api4-control-session"
-            elif args == [STADIUM_COMMAND]:
-                result = api4_stadium_trial(port, emit=emit)
-                result["transport"] = "api4-control-session"
-            elif args == [RGB_COMMAND]:
-                result = api4_rgb_trial(port, emit=emit)
-                result["transport"] = "api4-control-session"
-            elif args == [SESSION_COMMAND]:
-                result = api4_session_trial(port, emit=emit)
-                result["transport"] = "api4-control-session"
-            elif args == [POWER_COMMAND]:
-                result = api4_power_trial(port, emit=emit)
-                result["transport"] = "api4-control-session"
             else:
-                setter = port.set_color_control_output if args == [CONTROL_OUTPUT_COMMAND] else port.set_color
-                result = trial(port, emit=emit, set_color=setter)
-                result["transport"] = "control-output" if args == [CONTROL_OUTPUT_COMMAND] else "interrupt-out"
+                result = stream_frames(port, sys.stdin, emit=lambda event: print(json.dumps(event), flush=True))
+                result["transport"] = "api4-control-session"
         print(json.dumps(result), flush=True)
         return 1 if result.get("error") else 0
     except (OSError, RuntimeError, ValueError, TypeError) as exc:

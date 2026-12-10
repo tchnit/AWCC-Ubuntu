@@ -25,10 +25,10 @@ from awcc_linux.backend import HardwareBackend
 from awcc_linux.models import AwccFan, Fan, Temperature
 from awcc_linux.resource_telemetry import DashboardSnapshot, ResourceMetrics
 from awcc_linux.power_profiles import PowerProfilesState
+from awcc_linux.privileged import ClientResult
 from awcc_linux.presets import PRESETS_BY_KEY
 from awcc_linux.settings import ACCENT_OPTIONS, HISTORY_OPTIONS, REFRESH_OPTIONS, AppSettings, SettingsStore
 from awcc_linux.ui import CSS, Dashboard, FanRow, MainWindow, scroll_restore_target
-from awcc_linux.fan_client import FanClientState
 from awcc_linux.telemetry_history import HISTORY_CLOCK
 from awcc_linux.history_chart import TEMPERATURE_COLORS
 
@@ -67,8 +67,8 @@ class DashboardControlTests(unittest.TestCase):
         self.addCleanup(Gtk.StyleContext.remove_provider_for_display, display, provider)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.profile = Mock(available=True, busy=False)
-        self.power = Mock(busy=False)
+        self.profile = Mock(available=True, busy=False, unavailable_reason=None)
+        self.power = Mock(busy=False, unavailable_reason=None)
         self.power.state = PowerProfilesState(
             True, "balanced", ("power-saver", "balanced", "performance")
         )
@@ -259,6 +259,179 @@ class DashboardControlTests(unittest.TestCase):
         provider.connect("parsing-error", lambda *args: errors.append(args[-1]))
         provider.load_from_data(CSS)
         self.assertEqual(errors, [])
+
+    def test_profile_finished_is_ignored_after_window_close(self):
+        from awcc_linux.privileged import ClientResult
+
+        self.notify.reset_mock()
+        self.dashboard.close()
+        self.dashboard._profile_finished(ClientResult(True, "done", "balanced"))
+        self.notify.assert_not_called()
+
+    def test_chart_headings_update_when_language_switches(self):
+        self.dashboard.history_chart.set_language("en")
+        self.assertEqual(self.dashboard.history_chart.charts["memory"].heading.get_text(), "RAM Memory")
+        self.assertEqual(self.dashboard.history_chart.charts["temperature"].heading.get_text(), "Temperature")
+        self.dashboard.history_chart.set_language("vi")
+        self.assertEqual(self.dashboard.history_chart.charts["memory"].heading.get_text(), "Bộ nhớ RAM")
+
+    def test_nitro_hold_five_seconds_locks_permanent_and_tap_stops(self):
+        self.dashboard.max_speed_client = Mock(busy=False, holding=False, permanent=False, unavailable_reason=None)
+        self.dashboard._render_max_speed(self.state)
+        clock = {"now": 200.0}
+        with patch("awcc_linux.ui.time.monotonic", side_effect=lambda: clock["now"]):
+            self.dashboard._begin_hold_charge()
+            self.assertTrue(self.dashboard.max_speed_button.has_css_class("nitro-charging"))
+            clock["now"] = 205.0
+            self.assertEqual(self.dashboard._hold_charge_tick(), GLib.SOURCE_REMOVE)
+        self.dashboard.max_speed_client.start_hold.assert_called_once()
+        self.dashboard.max_speed_button.emit("clicked")
+        self.dashboard.max_speed_client.request.assert_not_called()
+
+        self.dashboard.max_speed_client.holding = True
+        self.dashboard._render_max_speed(self.state)
+        self.assertIn("5P · TẮT", self.dashboard.max_speed_subtitle.get_text())
+        clock["now"] = 250.0
+        with patch("awcc_linux.ui.time.monotonic", side_effect=lambda: clock["now"]):
+            self.dashboard._begin_hold_charge()
+            clock["now"] = 255.0
+            self.assertEqual(self.dashboard._hold_charge_tick(), GLib.SOURCE_REMOVE)
+        self.dashboard.max_speed_client.lock_permanent.assert_called_once()
+        self.dashboard.max_speed_button.emit("clicked")
+        self.dashboard.max_speed_client.stop_hold.assert_not_called()
+
+        self.dashboard.max_speed_client.permanent = True
+        self.dashboard._render_max_speed(self.state)
+        self.assertIn("VĨNH VIỄN · TẮT", self.dashboard.max_speed_subtitle.get_text())
+        self.dashboard.max_speed_button.emit("clicked")
+        self.dashboard.max_speed_client.stop_hold.assert_called_once()
+
+    def test_automation_settings_persist_and_power_transition_dispatches(self):
+        self.dashboard.auto_power_row.set_active(True)
+        self.dashboard.battery_stealth_row.set_active(True)
+        self.assertTrue(self.dashboard.settings_store.load().auto_power_switch)
+        self.dashboard.power_monitor.last_on_ac = True
+        self.dashboard.led_page._blackout_all = Mock()
+        with patch("awcc_linux.ui.read_ac_online", return_value=False):
+            self.dashboard._process_snapshot_automation(self.state, fresh=True)
+        self.power.set_platform_profile.assert_called()
+        self.assertEqual(self.power.set_platform_profile.call_args.args[0], "low-power")
+        self.dashboard.led_page._blackout_all.assert_called_once()
+
+    def test_ac_replug_restores_pre_stealth_led_colors_without_profile_sync(self):
+        self.dashboard.auto_power_row.set_active(True)
+        self.dashboard.battery_stealth_row.set_active(True)
+        self.dashboard.led_page.sync_switch.set_active(False)
+        self.dashboard.led_page.auto_apply_switch.set_active(False)
+        self.dashboard.led_page.colors["key-0-0"] = ("#12AB34", 75)
+        self.dashboard.led_page.colors["lid"] = ("#56CD78", 90)
+        self.dashboard.power_monitor.last_on_ac = True
+        now = [100.0]
+        self.dashboard.power_monitor.clock = lambda: now[0]
+
+        with patch("awcc_linux.ui.read_ac_online", return_value=False):
+            self.dashboard._process_snapshot_automation(self.state, fresh=True)
+        self.assertEqual(self.dashboard.led_page.colors["key-0-0"], ("#000000", 0))
+        self.assertEqual(self.dashboard.led_page.colors["lid"], ("#000000", 0))
+
+        now[0] = 110.0
+        with patch("awcc_linux.ui.read_ac_online", return_value=True):
+            self.dashboard._process_snapshot_automation(self.state, fresh=True)
+        self.assertEqual(self.dashboard.led_page.colors["key-0-0"], ("#12AB34", 75))
+        self.assertEqual(self.dashboard.led_page.colors["lid"], ("#56CD78", 90))
+
+    def test_power_transition_deferred_while_max_speed_holding_and_preset_finished_ignores_closed(self):
+        self.dashboard.auto_power_row.set_active(True)
+        self.dashboard.battery_stealth_row.set_active(False)
+        self.dashboard.power_monitor.last_on_ac = True
+        self.dashboard.max_speed_client.holding = True
+
+        with patch("awcc_linux.ui.read_ac_online", return_value=False):
+            self.dashboard._process_snapshot_automation(self.state, fresh=True)
+        self.power.set_platform_profile.assert_not_called()
+        self.assertTrue(self.dashboard.power_monitor.last_on_ac)
+
+        self.dashboard.max_speed_client.holding = False
+        with patch("awcc_linux.ui.read_ac_online", return_value=False):
+            self.dashboard._process_snapshot_automation(self.state, fresh=True)
+        self.power.set_platform_profile.assert_called_once()
+        self.assertEqual(self.power.set_platform_profile.call_args.args[0], "low-power")
+
+        saved_before = self.dashboard.settings_store.load()
+        self.dashboard.close()
+        self.notify.reset_mock()
+        self.dashboard._preset_finished(PRESETS_BY_KEY["performance"], ClientResult(True, "ok"))
+        self.notify.assert_not_called()
+        self.assertEqual(self.dashboard.settings_store.load(), saved_before)
+
+    def test_snapshot_ready_uses_poller_ac_state_without_main_thread_sysfs_read(self):
+        self.dashboard.auto_power_row.set_active(True)
+        self.dashboard.battery_stealth_row.set_active(False)
+        self.dashboard.power_monitor.last_on_ac = True
+        snapshot = DashboardSnapshot(
+            self.state,
+            ResourceMetrics(2500, 15, 1200, 35, 8 * 1024 ** 3, 16 * 1024 ** 3, 5000, 2400, 12),
+            monotonic_at=time.monotonic(),
+            ac_online=False,
+        )
+        with patch("awcc_linux.ui.read_ac_online", side_effect=AssertionError("must not read sysfs on UI thread")):
+            self.dashboard._snapshot_ready(snapshot, time.monotonic())
+        self.power.set_platform_profile.assert_called_once()
+        self.assertEqual(self.power.set_platform_profile.call_args.args[0], "low-power")
+
+    def test_language_switch_updates_automation_subtitles_and_tray_stale_text(self):
+        self.dashboard.language_row.set_selected(1)  # English
+        self.assertIn("Triggers only", self.dashboard.auto_power_row.get_subtitle())
+        self.assertIn("AC adapter", self.dashboard.ac_profile_row.get_subtitle())
+        self.assertIn("running on battery", self.dashboard.battery_profile_row.get_subtitle())
+        self.assertIn("save battery", self.dashboard.battery_stealth_row.get_subtitle())
+        self.assertIn("0 RPM while hot", self.dashboard.anomaly_alerts_row.get_subtitle())
+        self.assertIn("tray icon", self.dashboard.minimize_tray_row.get_subtitle())
+        bar, summary = self.dashboard._format_tray_telemetry(
+            self.state, ResourceMetrics(), stale=True, lang="en"
+        )
+        self.assertEqual(bar, "CPU — | GPU —")
+        self.assertIn("Stale data", summary)
+
+        self.dashboard.language_row.set_selected(0)  # Back to Vietnamese
+        self.assertIn("cắm hoặc rút sạc", self.dashboard.auto_power_row.get_subtitle())
+
+    def test_anomaly_alert_triggers_desktop_callback(self):
+        desktop_alerts = []
+        self.dashboard.on_desktop_alert = lambda code, title, body: desktop_alerts.append((code, title, body))
+        self.dashboard.anomaly_monitor.reset()
+        now = [10.0]
+        self.dashboard.anomaly_monitor.clock = lambda: now[0]
+        hot_state = replace(
+            self.state,
+            temperatures=(
+                Temperature(1, "CPU", 95.0, "AWCC WMI"),
+                Temperature(2, "GPU", 50.0, "NVIDIA NVML"),
+            ),
+        )
+        self.dashboard._process_snapshot_automation(hot_state, fresh=True)
+        self.assertEqual(desktop_alerts, [])
+        now[0] = 25.0
+        self.dashboard._process_snapshot_automation(hot_state, fresh=True)
+        self.assertEqual(len(desktop_alerts), 1)
+        self.assertEqual(desktop_alerts[0][0], "overheat:cpu")
+
+    def test_tray_label_formats_cpu_gpu_percent_and_temperature(self):
+        updates = []
+        self.dashboard.on_tray_update = lambda **kw: updates.append(kw)
+        self.dashboard.resources = ResourceMetrics(cpu_percent=24.4, gpu_percent=12.6)
+        sample_state = replace(
+            self.state,
+            temperatures=(
+                Temperature(1, "CPU", 71.0, "AWCC WMI"),
+                Temperature(2, "GPU", 48.0, "NVIDIA NVML"),
+            ),
+        )
+        self.dashboard._process_snapshot_automation(sample_state, fresh=True)
+        self.assertEqual(updates[-1]["label"], "CPU 24% 71°C | GPU 13% 48°C")
+        self.assertIn("RPM", updates[-1]["summary"])
+        self.dashboard._process_snapshot_automation(sample_state, fresh=False)
+        self.assertEqual(updates[-1]["label"], "CPU — | GPU —")
 
     def test_fan_displays_belong_only_to_fans_page_and_keep_shared_history(self):
         overview = self.dashboard.sections.get_child_by_name("overview")
@@ -730,217 +903,6 @@ class DashboardControlTests(unittest.TestCase):
                         self.assertEqual(set_value.call_count, int(resized and not moved))
         self.assert_no_hardware_requests()
 
-    def fake_fan_client(self, experimental=False, **state_values):
-        client = Mock(available=True, unavailable_reason=None, experimental=experimental)
-        client.state = FanClientState(**state_values)
-        self.dashboard.fan_client = client
-        return client
-
-    def test_experimental_opt_in_is_explicit_not_persisted_and_shows_gate_reason(self):
-        from awcc_linux import fan_client
-        client = self.dashboard.fan_client
-        self.assertFalse(client.experimental)
-        self.assertFalse(self.dashboard.fan_experimental_toggle.get_active())
-        with patch.object(fan_client, "fan_experimental_reason", return_value="Needs separate root opt-in"), \
-             patch.object(fan_client.threading, "Thread") as launch:
-            self.dashboard.fan_controls_toggle.set_active(True)
-            self.dashboard.fan_experimental_toggle.set_active(True)
-            self.assertTrue(client.experimental)
-            self.assertFalse(self.dashboard.fan_start.get_sensitive())
-            self.assertIn("Needs separate root opt-in", self.dashboard.fan_session_label.get_text())
-            self.assertIn("THỬ NGHIỆM", self.dashboard.fan_session_label.get_text())
-            self.dashboard.fan_experimental_toggle.set_active(False)
-            self.assertFalse(client.experimental)
-            launch.assert_not_called()
-        self.assert_no_hardware_requests()
-
-    def test_experimental_selectors_snap_only_to_sampled_points_and_never_write_on_selection(self):
-        from awcc_linux.fan_experimental import allowed_raw
-        client = self.fake_fan_client(experimental=True, running=True, ready=True)
-        self.backend.snapshot.return_value = replace(self.state, profile=replace(self.state.profile, current="custom"))
-        self.dashboard.refresh()
-        for channel, slider in self.dashboard.fan_sliders.items():
-            adjustment = slider.get_adjustment()
-            self.assertEqual(adjustment.get_lower(), allowed_raw(channel)[0])
-            self.assertEqual(adjustment.get_step_increment(), 10)
-            for value in (0, 1, 64, 254, 255):
-                slider.set_value(value)
-                self.assertIn(self.dashboard.fan_desired[channel], allowed_raw(channel))
-            self.assertEqual(self.dashboard.fan_desired[channel], 255)
-        client.set_boost.assert_not_called()
-        self.dashboard.fan_desired[3] = 0
-        self.dashboard._apply_fan(Gtk.Button(), 3)
-        client.set_boost.assert_not_called()
-        self.dashboard.fan_sliders[3].set_value(10)
-        self.dashboard._apply_fan(Gtk.Button(), 3)
-        client.set_boost.assert_called_once_with(3, 10)
-        self.assertFalse(self.dashboard.fan_experimental_toggle.get_sensitive())
-        self.assert_no_hardware_requests()
-
-    def test_experimental_start_uses_recoverable_baseline_and_explicit_confirmation(self):
-        client = self.fake_fan_client(experimental=True)
-        client.start.return_value = True
-        self.backend.snapshot.return_value = replace(self.state, profile=replace(self.state.profile, current="performance"))
-        self.dashboard.refresh()
-        self.assertTrue(self.dashboard.fan_start.get_sensitive())
-        window = Gtk.Window(); window.set_child(self.dashboard)
-        self.addCleanup(window.destroy); window.present()
-        self.dashboard.fan_start.emit("clicked")
-        client.start.assert_not_called()
-        self.assertIn("THỬ NGHIỆM", self.dashboard.fan_confirmation.get_heading())
-        self.assertIn("khựng", self.dashboard.fan_confirmation.get_body())
-        self.dashboard.fan_confirmation.emit("response", "cancel")
-        client.start.assert_not_called()
-        self.dashboard.fan_start.emit("clicked")
-        self.dashboard.fan_confirmation.emit("response", "start")
-        client.start.assert_called_once()
-        self.backend.snapshot.return_value = replace(self.state, profile=replace(self.state.profile, current="custom"))
-        self.dashboard.refresh()
-        self.assertFalse(self.dashboard.fan_start.get_sensitive())
-        self.assert_no_hardware_requests()
-
-    def test_experimental_narrow_large_text_keyboard_and_recovery_stay_accessible(self):
-        self.dashboard.sections.set_visible_child_name("fans")
-        client = self.fake_fan_client(experimental=True, running=True, ready=True)
-        self.backend.snapshot.return_value = replace(self.state, profile=replace(self.state.profile, current="custom"))
-        self.dashboard.refresh()
-        settings = Gtk.Settings.get_default(); dpi = settings.get_property("gtk-xft-dpi")
-        self.addCleanup(settings.set_property, "gtk-xft-dpi", dpi)
-        settings.set_property("gtk-xft-dpi", 144 * 1024)
-        window = Gtk.Window(); window.set_default_size(480, 520); window.set_child(self.dashboard)
-        self.addCleanup(window.destroy); window.present()
-        loop = GLib.MainLoop(); GLib.timeout_add(250, lambda: loop.quit() or False); loop.run()
-        self.assertEqual(window.get_width(), 480)
-        self.assertLessEqual(self.dashboard.session_panel.get_width(), 480)
-        window.set_focus(None)
-        while GLib.MainContext.default().iteration(False):
-            pass
-        for widget in [*self.dashboard.fan_sliders.values(), self.dashboard.fan_stop]:
-            self.assertTrue(window.child_focus(Gtk.DirectionType.TAB_FORWARD))
-            self.assertIs(
-                window.get_focus(),
-                widget,
-                f"Expected {widget}, got {window.get_focus()} (label={getattr(window.get_focus(), 'get_label', lambda: None)()}, tooltip={getattr(window.get_focus(), 'get_tooltip_text', lambda: None)()})",
-            )
-        self.dashboard.fan_stop.emit("clicked")
-        client.stop.assert_called_once()
-        self.assert_no_hardware_requests()
-
-    def test_fan_sliders_are_present_but_disabled_without_custom_lease(self):
-        self.assertEqual(set(self.dashboard.fan_sliders), {1,2,3,4})
-        for channel, slider in self.dashboard.fan_sliders.items():
-            self.assertFalse(slider.get_sensitive())
-            self.assertFalse(self.dashboard.fan_apply[channel].get_sensitive())
-        self.assertFalse(self.dashboard.fan_start.get_sensitive())
-        self.assertIn("raw 0–255", self.dashboard.fan_session_label.get_text())
-        self.assert_no_hardware_requests()
-
-    def test_fan_slider_only_selects_apply_explicitly_sends_during_custom(self):
-        client = self.fake_fan_client(running=True,ready=True)
-        self.backend.snapshot.return_value = replace(self.state,profile=replace(self.state.profile,current="custom"))
-        self.dashboard.refresh()
-        slider = self.dashboard.fan_sliders[3]
-        self.assertTrue(slider.get_sensitive())
-        slider.set_value(70)
-        self.assertEqual(slider.get_value(),70)
-        client.set_boost.assert_not_called()
-        self.dashboard.fan_apply[3].emit("clicked")
-        client.set_boost.assert_called_once_with(3,70)
-        self.assert_no_hardware_requests()
-
-    def test_fan_slider_spans_full_raw_range_with_integer_step(self):
-        client = self.fake_fan_client(running=True,ready=True)
-        self.backend.snapshot.return_value = replace(self.state,profile=replace(self.state.profile,current="custom"))
-        self.dashboard.refresh()
-        for channel,slider in self.dashboard.fan_sliders.items():
-            adjustment = slider.get_adjustment()
-            self.assertEqual((adjustment.get_lower(),adjustment.get_upper(),adjustment.get_step_increment()),(0,255,1))
-            for value in (0,1,70,128,254,255):
-                slider.set_value(value)
-                self.assertEqual(self.dashboard.fan_desired[channel],value)
-        client.set_boost.assert_not_called()
-
-    def test_fan_callbacks_cannot_bypass_custom_or_deployment_gate(self):
-        client = self.fake_fan_client(running=True,ready=True)
-        self.dashboard._apply_fan(Gtk.Button(),1)
-        client.set_boost.assert_not_called()
-        self.backend.snapshot.return_value = replace(self.state,profile=replace(self.state.profile,current="custom"))
-        self.dashboard.refresh()
-        client.available = False
-        client.unavailable_reason = "chưa kiểm chứng helper"
-        self.dashboard._apply_fan(Gtk.Button(),1)
-        client.set_boost.assert_not_called()
-
-    def test_active_fan_session_blocks_all_profile_mutations(self):
-        self.fake_fan_client(running=True,ready=True)
-        self.dashboard.refresh()
-        self.assertFalse(self.button(self.profile_card("Hiệu năng")).get_sensitive())
-        self.dashboard._request_profile(Gtk.Button(),"performance")
-        self.assertFalse(self.dashboard._set_profile("performance",Mock()))
-        self.assert_no_hardware_requests()
-
-    def test_telemetry_refresh_keeps_slider_object_and_pending_selection(self):
-        self.fake_fan_client(running=True,ready=True)
-        self.backend.snapshot.return_value = replace(self.state,profile=replace(self.state.profile,current="custom"))
-        self.dashboard.refresh()
-        slider = self.dashboard.fan_sliders[4]
-        slider.set_value(64)
-        self.dashboard.refresh()
-        self.assertIs(self.dashboard.fan_sliders[4],slider)
-        self.assertEqual(slider.get_value(),64)
-
-    def test_start_button_requires_custom_and_no_pending_profile(self):
-        client = self.fake_fan_client()
-        client.start.return_value = True
-        self.dashboard._start_fans(Gtk.Button())
-        client.start.assert_not_called()
-        self.backend.snapshot.return_value = replace(self.state,profile=replace(self.state.profile,current="custom"))
-        self.dashboard.refresh()
-        self.assertTrue(self.dashboard.fan_start.get_sensitive())
-        window = Gtk.Window()
-        window.set_child(self.dashboard)
-        self.addCleanup(window.destroy)
-        window.present()
-        self.dashboard.fan_start.emit("clicked")
-        client.start.assert_not_called()
-        dialog = self.dashboard.fan_confirmation
-        self.assertIsNotNone(dialog)
-        self.dashboard.fan_start.emit("clicked")
-        self.assertIs(self.dashboard.fan_confirmation, dialog)
-        dialog.emit("response", "cancel")
-        client.start.assert_not_called()
-        self.dashboard.fan_start.emit("clicked")
-        self.dashboard.fan_confirmation.emit("response", "start")
-        client.start.assert_called_once()
-
-    def test_fan_start_rechecks_guard_after_confirmation(self):
-        client = self.fake_fan_client()
-        self.backend.snapshot.return_value = replace(self.state,profile=replace(self.state.profile,current="custom"))
-        self.dashboard.refresh()
-        window = Gtk.Window()
-        window.set_child(self.dashboard)
-        self.addCleanup(window.destroy)
-        window.present()
-        self.dashboard.fan_start.emit("clicked")
-        dialog = self.dashboard.fan_confirmation
-        self.assertIsNotNone(dialog)
-        client.available = False
-        dialog.emit("response", "start")
-        client.start.assert_not_called()
-
-    def test_fan_row_separates_current_reading_and_unsubmitted_request(self):
-        client = self.fake_fan_client(running=True, ready=True)
-        self.backend.snapshot.return_value = replace(self.state,profile=replace(self.state.profile,current="custom"))
-        self.dashboard.refresh()
-        row = self.dashboard.fan_rows[("awcc", 3)][0]
-        self.assertIn("Boost raw", row.subtitle_label.get_text())
-        self.dashboard.fan_sliders[3].set_value(64)
-        self.assertIn("raw 64 · chưa gửi", self.dashboard.fan_desired_labels[3].get_text())
-        client.set_boost.assert_not_called()
-        client.state = replace(client.state, levels=(100, 100, 64, 100))
-        self.dashboard._fan_changed()
-        self.assertIn("raw 64 · đã xác nhận", self.dashboard.fan_desired_labels[3].get_text())
-
     def test_data_failure_is_visibly_stale_until_next_snapshot(self):
         self.assertIn("Cập nhật", self.dashboard.data_status_label.get_text())
         self.dashboard._snapshot_failed("reader timeout")
@@ -976,22 +938,6 @@ class DashboardControlTests(unittest.TestCase):
         self.assertTrue(self.button(self.profile_card("Yên tĩnh")).get_sensitive())
         self.assert_no_hardware_requests()
 
-    def test_expired_data_blocks_fan_callbacks_and_keeps_stop_available(self):
-        client = self.fake_fan_client(running=True, ready=True)
-        self.backend.snapshot.return_value = replace(self.state, profile=replace(self.state.profile, current="custom"))
-        self.dashboard.refresh()
-        with patch("awcc_linux.ui.time.monotonic", return_value=self.dashboard.snapshot_deadline + 1):
-            self.dashboard._start_fans(None)
-            self.dashboard._fan_start_confirmed(None, "start")
-            self.dashboard._apply_fan(None, 1)
-            self.dashboard._fan_changed()
-            self.assertFalse(self.dashboard.fan_sliders[1].get_sensitive())
-            self.assertTrue(self.dashboard.fan_stop.get_sensitive())
-            self.dashboard.fan_stop.emit("clicked")
-        client.start.assert_not_called()
-        client.set_boost.assert_not_called()
-        client.stop.assert_called_once()
-
     def test_subsecond_refresh_uses_millisecond_timer_without_extra_reads(self):
         self.backend.snapshot.reset_mock()
         self.resources.read.reset_mock()
@@ -1011,6 +957,10 @@ class DashboardControlTests(unittest.TestCase):
         self.assertTrue(self.dashboard.navigation.has_css_class("gaming-navigation"))
         emblem = self.dashboard.hero.get_first_child()
         self.assertEqual(emblem.get_accessible_role(), Gtk.AccessibleRole.PRESENTATION)
+        self.assertEqual(emblem.get_icon_name(), "alienware-emblem-symbolic")
+        theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+        self.assertTrue(theme.has_icon("alienware-emblem-symbolic"))
+        self.assertTrue(theme.has_icon("io.github.awcclinux.ControlCenter"))
         for selected, background, foreground in ((2, "#0b0f18", "#e9edf7"), (1, "#eef1f7", "#172136")):
             self.dashboard.theme_row.set_selected(selected)
             for name, expected in (("window_bg_color", background), ("window_fg_color", foreground)):
@@ -1225,53 +1175,8 @@ class DashboardControlTests(unittest.TestCase):
                 self.assertIs(window.get_focus(), button)
         self.assert_no_hardware_requests()
 
-    def test_refresh_preserves_keyboard_focus_and_preview_on_fan_slider(self):
-        self.dashboard.sections.set_visible_child_name("fans")
-        client = self.fake_fan_client(running=True, ready=True)
-        self.backend.snapshot.return_value = replace(self.state, profile=replace(self.state.profile, current="custom"))
-        self.dashboard.refresh()
-        window = Gtk.Window()
-        window.set_child(self.dashboard)
-        self.addCleanup(window.destroy)
-        window.present()
-        slider = self.dashboard.fan_sliders[1]
-        self.assertTrue(slider.grab_focus())
-        slider.set_value(64)
-        self.dashboard.refresh()
-        self.assertIs(window.get_focus(), slider)
-        self.assertEqual(slider.get_value(), 64)
-        client.set_boost.assert_not_called()
-
-    def test_fan_keyboard_controls_and_settings_remain_reachable_when_busy(self):
-        self.dashboard.sections.set_visible_child_name("fans")
-        self.fake_fan_client(running=True, ready=True)
-        self.backend.snapshot.return_value = replace(self.state, profile=replace(self.state.profile, current="custom"))
-        self.dashboard.refresh()
-        window = Gtk.Window()
-        window.set_default_size(480, 520)
-        window.set_child(self.dashboard)
-        self.addCleanup(window.destroy)
-        window.present()
-        loop = GLib.MainLoop()
-        GLib.timeout_add(250, lambda: loop.quit() or False)
-        loop.run()
-        window.set_focus(None)
-        expected = [*self.dashboard.fan_sliders.values(), self.dashboard.fan_stop]
-        for widget in expected:
-            self.assertTrue(window.child_focus(Gtk.DirectionType.TAB_FORWARD))
-            self.assertIs(window.get_focus(), widget)
-        for widget in reversed(expected[:-1]):
-            self.assertTrue(window.child_focus(Gtk.DirectionType.TAB_BACKWARD))
-            self.assertIs(window.get_focus(), widget)
-        self.dashboard.sections.set_visible_child_name("settings")
-        window.set_focus(None)
-        self.assertTrue(window.child_focus(Gtk.DirectionType.TAB_FORWARD))
-        self.assertIs(window.get_focus(), self.dashboard.refresh_row)
-        self.assert_no_hardware_requests()
-
     def test_minimum_window_fits_large_text_in_all_sections(self):
         self.dashboard.profile_toggle.set_active(True)
-        self.dashboard.fan_controls_toggle.set_active(True)
         settings = Gtk.Settings.get_default()
         dpi = settings.get_property("gtk-xft-dpi")
         self.addCleanup(settings.set_property, "gtk-xft-dpi", dpi)
@@ -1299,19 +1204,6 @@ class DashboardControlTests(unittest.TestCase):
                     self.assertGreaterEqual(bounds.get_x(), 0)
                     self.assertLessEqual(bounds.get_x() + bounds.get_width(), 480)
         self.assert_no_hardware_requests()
-
-    def test_stale_data_blocks_new_fan_writes_but_keeps_recovery_available(self):
-        client = self.fake_fan_client(running=True, ready=True)
-        self.backend.snapshot.return_value = replace(self.state,profile=replace(self.state.profile,current="custom"))
-        self.dashboard.refresh()
-        self.dashboard._snapshot_failed("reader timeout")
-        self.assertFalse(self.dashboard.fan_sliders[1].get_sensitive())
-        self.assertFalse(self.dashboard.fan_apply[1].get_sensitive())
-        self.assertTrue(self.dashboard.fan_stop.get_sensitive())
-        self.dashboard._start_fans(Gtk.Button())
-        self.notify.assert_any_call("Dữ liệu phần cứng đã cũ; làm mới thành công trước khi bắt đầu phiên quạt.")
-        self.dashboard._apply_fan(Gtk.Button(), 1)
-        client.set_boost.assert_not_called()
 
     def test_compact_window_wraps_metrics_without_horizontal_overflow(self):
         window = Gtk.Window()
@@ -1342,11 +1234,6 @@ class DashboardControlTests(unittest.TestCase):
         self.assertIsNone(self.dashboard.fan_list.get_row_at_index(0))
         self.assertTrue(self.dashboard.fan_empty.get_visible())
         self.assert_no_hardware_requests()
-
-    def test_closing_dashboard_requests_fan_recovery_without_waiting_on_gtk(self):
-        client = self.fake_fan_client(running=True,ready=True)
-        self.dashboard.close()
-        client.close.assert_called_once()
 
     def test_all_sensors_are_metric_cards_without_channel_list(self):
         sensors = (
@@ -1503,7 +1390,7 @@ class DashboardControlTests(unittest.TestCase):
     def test_custom_is_enabled_as_thermal_not_manual_fan(self):
         card=self.profile_card("Custom (thermal)")
         self.assertTrue(self.button(card).get_sensitive())
-        self.assertIn("không phải fan curve", self.button(card).get_tooltip_text())
+        self.assertIn("Custom (thermal)", self.button(card).get_tooltip_text())
         self.button(card).emit("clicked")
         self.assertEqual(self.profile.set_profile.call_args.args[0],"custom")
 
@@ -1511,7 +1398,7 @@ class DashboardControlTests(unittest.TestCase):
         card = self.profile_card("Hiệu năng")
         button = self.button(card)
         self.assertTrue(button.get_sensitive())
-        self.assertIn("power-profiles-daemon", button.get_tooltip_text())
+        self.assertIn("Hiệu năng", button.get_tooltip_text())
         button.emit("clicked")
         self.assertEqual(self.power.set_platform_profile.call_args.args[0], "performance")
         self.profile.set_profile.assert_not_called()
@@ -1519,7 +1406,7 @@ class DashboardControlTests(unittest.TestCase):
     def test_daemon_unmanaged_profile_uses_helper(self) -> None:
         card = self.profile_card("Yên tĩnh")
         self.assertTrue(self.button(card).get_sensitive())
-        self.assertIn("privileged helper", self.button(card).get_tooltip_text())
+        self.assertIn("Yên tĩnh", self.button(card).get_tooltip_text())
         self.button(card).emit("clicked")
         self.profile.set_profile.assert_called_once()
         self.power.set_platform_profile.assert_not_called()
@@ -1528,13 +1415,189 @@ class DashboardControlTests(unittest.TestCase):
         card = self.preset_card("Yên tĩnh")
         button = self.button(card)
         self.assertTrue(button.get_sensitive())
-        self.assertIn("helper", button.get_tooltip_text())
+        self.assertIn("Yên tĩnh", button.get_tooltip_text())
         button.emit("clicked")
         self.assertEqual(self.profile.set_profile.call_args.args[0], "quiet")
         self.power.set_platform_profile.assert_not_called()
 
+    def show_profile(self, profile):
+        self.backend.snapshot.return_value = replace(
+            self.state, captured_at=datetime.now().astimezone(),
+            profile=replace(self.state.profile, current=profile),
+        )
+        self.dashboard.refresh()
+
+    def tap_f17(self):
+        self.dashboard._on_key_pressed(None, Gdk.KEY_F17, 0, 0)
+        self.dashboard._on_key_released(None, Gdk.KEY_F17, 0, 0)
+
+    def test_f17_restores_exact_profile_and_ignores_held_key(self):
+        for origin in ("quiet", "balanced-performance", "custom", "low-power", "balanced"):
+            with self.subTest(origin=origin):
+                self.show_profile(origin)
+                self.power.set_platform_profile.reset_mock()
+                self.dashboard._on_key_pressed(None, Gdk.KEY_F17, 0, 0)
+                target, finished = self.power.set_platform_profile.call_args.args
+                self.assertEqual(target, "performance")
+                self.show_profile(target)
+                finished(ClientResult(True, "OK", target))
+                self.dashboard._on_key_pressed(None, Gdk.KEY_F17, 0, 0)
+                self.power.set_platform_profile.assert_called_once()
+                self.dashboard._on_key_released(None, Gdk.KEY_F17, 0, 0)
+                self.tap_f17()
+                route = (self.power.set_platform_profile if self.power.state.supports_platform_profile(origin)
+                         else self.profile.set_profile)
+                target, finished = route.call_args.args
+                self.assertEqual(target, origin)
+                self.show_profile(origin)
+                finished(ClientResult(True, "OK", origin))
+        self.max_speed.request.assert_not_called()
+
+    def test_xf86launch8_restores_original_profile_and_shares_f17_repeat_guard(self):
+        self.show_profile("balanced-performance")
+        press = self.dashboard._on_key_pressed
+        release = self.dashboard._on_key_released
+        self.assertTrue(press(None, Gdk.KEY_Launch8, 195, 0))
+        target, finished = self.power.set_platform_profile.call_args.args
+        self.assertEqual(target, "performance")
+        self.show_profile(target)
+        finished(ClientResult(True, "OK", target))
+        self.assertTrue(press(None, Gdk.KEY_F17, 195, 0))
+        self.assertTrue(press(None, Gdk.KEY_Launch8, 195, 0))
+        self.profile.set_profile.assert_not_called()
+        release(None, Gdk.KEY_Launch8, 195, 0)
+        self.assertTrue(press(None, Gdk.KEY_Launch8, 195, 0))
+        self.profile.set_profile.assert_called_once()
+        self.assertEqual(self.profile.set_profile.call_args.args[0], "balanced-performance")
+        self.power.set_platform_profile.assert_called_once()
+
+    def test_global_shortcut_updates_grabs_and_rejects_retired_keycode(self):
+        from types import SimpleNamespace
+        from awcc_linux.global_shortcut import GlobalShortcut
+        activate = Mock()
+        shortcut = GlobalShortcut(None, (), activate)
+        shortcut.display = Mock()
+        shortcut.display.get_xrootwindow.return_value = 42
+        shortcut.keyvals = (Gdk.KEY_F17, Gdk.KEY_Launch8)
+        shortcut.connection = 1
+        shortcut.lib = Mock()
+        shortcut.lib.xcb_request_check.return_value = None
+        def remap(code):
+            shortcut.display.map_keyval.return_value = SimpleNamespace(
+                keys=[SimpleNamespace(keycode=code, level=0)])
+        remap(195)
+        shortcut._sync_keymap()
+        shortcut._key(2, 195, 1)
+        activate.assert_called_once()
+        remap(201)
+        shortcut._key(2, 195, 2)
+        activate.assert_called_once()
+        self.assertEqual(shortcut.grabbed, {201})
+        self.assertNotIn(195, shortcut.down)
+        self.assertEqual([c.args for c in shortcut.lib.xcb_ungrab_key_checked.call_args_list],
+                         [(1, 195, 42, mods) for mods in (0, 2, 16, 18)])
+        shortcut._key(2, 201, 3)
+        self.assertEqual(activate.call_count, 2)
+
+    def test_profile_cards_share_transport_checks_but_dispatch_rechecks(self):
+        from unittest.mock import PropertyMock
+        with patch.object(type(self.profile), "unavailable_reason", new_callable=PropertyMock,
+                          create=True, return_value=None) as direct, \
+                patch.object(type(self.power), "unavailable_reason", new_callable=PropertyMock,
+                             create=True, return_value=None) as daemon:
+            self.dashboard._render(self.state)
+            direct.assert_called_once()
+            daemon.assert_called_once()
+            direct.return_value = "helper unavailable"
+            with patch.object(self.dashboard, "refresh") as refresh:
+                self.dashboard._request_profile(None, "quiet")
+            refresh.assert_called_once()
+            self.assertEqual(direct.call_count, 2)
+            self.assert_no_hardware_requests()
+
+    def test_selected_blocked_card_is_consistent_on_creation_and_refresh(self):
+        from awcc_linux.control_status import ControlStatus
+        button = Gtk.ToggleButton()
+        status = ControlStatus("blocked", "Blocked", "Stop the hold first", False, True)
+        card = self.dashboard._control_card("Quiet", "", button)
+        for _ in range(2):
+            self.dashboard._update_control_card(card, "Quiet", status, "Apply", language="en")
+            icon, badge, reason, _button = card.status_widgets
+            self.assertTrue(card.has_css_class("control-blocked"))
+            self.assertTrue(button.get_active())
+            self.assertFalse(button.get_sensitive())
+            self.assertEqual(icon.get_icon_name(), "changes-prevent-symbolic")
+            self.assertEqual(button.get_label(), badge.get_text())
+            self.assertEqual(button.get_tooltip_text(), "Quiet: Blocked. Stop the hold first")
+            self.assertTrue(reason.get_visible())
+
+    def test_global_shortcut_repeat_and_restore_without_window_focus(self):
+        from awcc_linux.global_shortcut import GlobalShortcut
+        shortcut = GlobalShortcut(None, (), self.dashboard.toggle_performance)
+        shortcut.grabbed.add(195)
+        self.show_profile("quiet")
+        shortcut._key(2, 195, 10)
+        target, finished = self.power.set_platform_profile.call_args.args
+        self.assertEqual(target, "performance")
+        self.show_profile(target)
+        finished(ClientResult(True, "OK", target))
+        shortcut._key(2, 195, 12)
+        shortcut._key(3, 195, 14)
+        shortcut._key(2, 195, 14)
+        shortcut._key(2, 67, 16)
+        self.profile.set_profile.assert_not_called()
+        shortcut._key(3, 195, 18)
+        shortcut._key(2, 195, 21)
+        self.assertEqual(self.profile.set_profile.call_args.args[0], "quiet")
+        self.power.set_platform_profile.assert_called_once()
+        self.profile.set_profile.assert_called_once()
+
+    def test_f17_failed_restore_retries_and_external_change_supersedes_origin(self):
+        self.show_profile("quiet")
+        self.tap_f17()
+        finished = self.power.set_platform_profile.call_args.args[1]
+        self.show_profile("performance")
+        finished(ClientResult(True, "OK", "performance"))
+        self.tap_f17()
+        self.profile.set_profile.call_args.args[1](ClientResult(False, "failed"))
+        self.tap_f17()
+        self.assertEqual([c.args[0] for c in self.profile.set_profile.call_args_list], ["quiet", "quiet"])
+        self.profile.set_profile.call_args.args[1](ClientResult(False, "failed"))
+        self.show_profile("balanced")
+        self.show_profile("performance")
+        self.tap_f17()
+        self.assertEqual(self.profile.set_profile.call_count, 2)
+        self.power.set_platform_profile.assert_called_once()
+
+    def test_f17_late_snapshot_from_before_confirmation_cannot_discard_origin(self):
+        self.show_profile("quiet")
+        self.tap_f17()
+        started_at = time.monotonic()
+        with patch.object(self.dashboard, "refresh"):
+            self.power.set_platform_profile.call_args.args[1](ClientResult(True, "OK", "performance"))
+            self.dashboard._snapshot_ready(self.dashboard._read_snapshot(), started_at)
+            self.tap_f17()
+        self.power.set_platform_profile.assert_called_once()
+        self.profile.set_profile.assert_not_called()
+        self.show_profile("performance")
+        self.tap_f17()
+        self.assertEqual(self.profile.set_profile.call_args.args[0], "quiet")
+
+    def test_f17_without_origin_or_fresh_available_profile_sends_no_request(self):
+        self.show_profile("performance")
+        self.tap_f17()
+        self.show_profile(None)
+        self.tap_f17()
+        self.show_profile("balanced")
+        self.dashboard.snapshot_deadline = 0
+        self.tap_f17()
+        self.max_speed.busy = True
+        self.tap_f17()
+        self.assertFalse(self.dashboard._on_key_pressed(None, Gdk.KEY_F1, 0, 0))
+        self.assert_no_hardware_requests()
+
     def test_daemon_unmanaged_profile_without_helper_is_unavailable(self) -> None:
-        self.profile.available = False
+        self.profile.unavailable_reason = "Privileged helper chưa khả dụng."
         self.dashboard.refresh()
         card = self.profile_card("Cân bằng+")
         self.assertFalse(self.button(card).get_sensitive())
@@ -1579,7 +1642,6 @@ class DashboardControlTests(unittest.TestCase):
         self.assert_no_hardware_requests()
 
     def test_navigation_tabs_select_sections_without_hardware_requests(self):
-        client = self.fake_fan_client()
         window = Gtk.Window()
         shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         shell.append(self.dashboard.navigation)
@@ -1598,43 +1660,7 @@ class DashboardControlTests(unittest.TestCase):
             button.emit("clicked")
             self.assertEqual(self.dashboard.sections.get_visible_child_name(), name)
             self.assertTrue(button.get_active())
-        client.start.assert_not_called()
-        client.stop.assert_not_called()
-        client.set_boost.assert_not_called()
         self.assert_no_hardware_requests()
-
-    def test_page_changes_preserve_pending_fan_selection_and_refresh_keeps_page(self):
-        client = self.fake_fan_client(running=True, ready=True)
-        self.backend.snapshot.return_value = replace(self.state, profile=replace(self.state.profile, current="custom"))
-        self.dashboard.refresh()
-        slider = self.dashboard.fan_sliders[1]
-        slider.set_value(64)
-        self.dashboard.profile_toggle.set_active(True)
-        for name in ("modes", "overview", "settings", "fans"):
-            self.dashboard.sections.set_visible_child_name(name)
-            self.dashboard.refresh()
-            self.assertEqual(self.dashboard.sections.get_visible_child_name(), name)
-            self.assertIs(self.dashboard.fan_sliders[1], slider)
-            self.assertEqual(slider.get_value(), 64)
-            self.assertTrue(self.dashboard.profile_toggle.get_active())
-        client.set_boost.assert_not_called()
-        self.assert_no_hardware_requests()
-
-    def test_recovery_and_fan_attention_are_available_from_every_page(self):
-        client = self.fake_fan_client(running=True, ready=True)
-        self.dashboard._fan_changed()
-        fan_page = self.dashboard.sections.get_page(self.dashboard.fan_list.get_parent())
-        for name in ("overview", "modes", "fans", "settings"):
-            self.dashboard.sections.set_visible_child_name(name)
-            self.assertTrue(self.dashboard.recovery_button.get_visible())
-            self.assertTrue(self.dashboard.recovery_button.get_sensitive())
-            self.assertTrue(fan_page.get_needs_attention())
-        self.dashboard.recovery_button.emit("clicked")
-        client.stop.assert_called_once()
-        client.state = replace(client.state, running=False, ready=False)
-        self.dashboard._fan_changed()
-        self.assertFalse(self.dashboard.recovery_button.get_visible())
-        self.assertFalse(fan_page.get_needs_attention())
 
     def test_navigation_stays_pinned_and_switch_cancels_old_scroll_restore(self):
         self.dashboard.sections.set_visible_child_name("modes")
@@ -1665,16 +1691,14 @@ class DashboardControlTests(unittest.TestCase):
         self.assertEqual(self.dashboard.navigation.compute_bounds(shell)[1].get_y(), navigation_y)
         self.assert_no_hardware_requests()
 
-    def test_native_window_keeps_menu_and_recovery_visible_at_large_text(self):
+    def test_native_window_keeps_menu_and_refresh_visible_at_large_text(self):
         settings = Gtk.Settings.get_default()
         dpi = settings.get_property("gtk-xft-dpi")
         self.addCleanup(settings.set_property, "gtk-xft-dpi", dpi)
         settings.set_property("gtk-xft-dpi", 144 * 1024)
-        client = self.fake_fan_client(running=True, ready=True)
-        self.dashboard._fan_changed()
         app = Adw.Application(application_id="io.github.awcclinux.MenuTest", flags=Gio.ApplicationFlags.NON_UNIQUE)
         app.register(None)
-        with patch("awcc_linux.ui.Dashboard", return_value=self.dashboard):
+        with patch("awcc_linux.ui.Dashboard", return_value=self.dashboard), patch("awcc_linux.ui.GlobalShortcut"):
             window = MainWindow(app, self.backend)
         window.set_default_size(480, 520)
         self.addCleanup(window.destroy)
@@ -1683,14 +1707,31 @@ class DashboardControlTests(unittest.TestCase):
         GLib.timeout_add(250, lambda: loop.quit() or False)
         loop.run()
         self.assertEqual(window.get_width(), 480)
-        for widget in (self.dashboard.navigation, self.dashboard.recovery_button):
+        for widget in (self.dashboard.navigation, self.dashboard.header_refresh_button):
             self.assertTrue(widget.get_mapped())
             found, bounds = widget.compute_bounds(window)
             self.assertTrue(found)
             self.assertGreaterEqual(bounds.get_x(), 0)
             self.assertLessEqual(bounds.get_x() + bounds.get_width(), 480)
-        self.dashboard.recovery_button.emit("clicked")
-        client.stop.assert_called_once()
+        self.assert_no_hardware_requests()
+
+    def test_max_speed_explains_profile_lock_and_releases_controls(self):
+        for holding in (False, True):
+            with self.subTest(holding=holding):
+                self.max_speed.holding = holding
+                self.max_speed.busy = not holding
+                self.dashboard.refresh()
+                for card in (self.profile_card("Cân bằng"), self.preset_card("Yên tĩnh")):
+                    button = self.button(card)
+                    self.assertFalse(button.get_sensitive())
+                    self.assertIn("Max Speed", button.get_tooltip_text())
+                    self.assertNotIn("Đang chuyển profile", button.get_tooltip_text())
+                    self.assertEqual("dừng giữ" in button.get_tooltip_text(), holding)
+                self.tap_f17()
+                self.assert_no_hardware_requests()
+        self.max_speed.holding = False
+        self.dashboard.refresh()
+        self.assertTrue(self.button(self.preset_card("Yên tĩnh")).get_sensitive())
         self.assert_no_hardware_requests()
 
     def test_busy_is_visible_and_disabled(self) -> None:
@@ -1699,31 +1740,9 @@ class DashboardControlTests(unittest.TestCase):
         card = self.profile_card("Cân bằng")
         self.assertFalse(self.button(card).get_sensitive())
         self.assertIn("Đang chuyển profile", self.button(card).get_tooltip_text())
-        self.assertIn("khựng", self.button(card).get_tooltip_text())
+        self.assertNotIn("khựng", self.button(card).get_tooltip_text())
+        self.assertIn("đợi hoàn tất", self.button(card).get_tooltip_text())
         self.assert_no_hardware_requests()
-
-    def test_advanced_disclosure_only_changes_visibility_and_keeps_gate_closed(self):
-        self.assertFalse(self.dashboard.profile_toggle.get_active())
-        self.assertFalse(self.dashboard.session_panel.get_visible())
-        for row, _ in self.dashboard.fan_rows.values():
-            self.assertFalse(row.controls_box.get_visible())
-        self.assertTrue(self.dashboard.fan_summary.get_text())
-        self.dashboard.profile_toggle.set_active(True)
-        self.dashboard.fan_controls_toggle.set_active(True)
-        self.assertTrue(self.dashboard.session_panel.get_visible())
-        self.assertFalse(self.dashboard.fan_start.get_sensitive())
-        self.assertFalse(self.dashboard.fan_sliders[1].get_sensitive())
-        self.assert_no_hardware_requests()
-
-    def test_active_session_keeps_recovery_visible_when_details_are_collapsed(self):
-        client = self.fake_fan_client(running=True, ready=True)
-        self.dashboard._fan_changed()
-        self.dashboard.fan_controls_toggle.set_active(False)
-        self.assertTrue(self.dashboard.fan_controls_toggle.get_active())
-        self.assertTrue(self.dashboard.session_panel.get_visible())
-        self.assertTrue(self.dashboard.fan_stop.get_sensitive())
-        self.dashboard.fan_stop.emit("clicked")
-        client.stop.assert_called_once()
 
     def test_preset_block_reason_remains_visible_outside_disabled_button(self):
         self.backend.snapshot.return_value = replace(
@@ -1766,7 +1785,7 @@ class DashboardControlTests(unittest.TestCase):
     def test_missing_transports_has_distinct_reason(self) -> None:
         self.power.state = PowerProfilesState()
         self.power.refresh.return_value = self.power.state
-        self.profile.available = False
+        self.profile.unavailable_reason = "Privileged helper chưa khả dụng."
         self.backend.snapshot.return_value = replace(self.state, bios_version="1.28.0")
         self.dashboard.refresh()
         card = self.profile_card("Hiệu năng")

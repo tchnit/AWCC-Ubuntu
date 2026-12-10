@@ -7,7 +7,7 @@ from unittest.mock import patch
 from awcc_linux.led_page import (Adw, BABC_KEY_IDS, DYNAMIC_EFFECTS, EFFECT_DIRECTIONS,
                                  Gdk, Gtk, LedPage, KEYBOARD_GLYPHS,
                                  KEYBOARD_FUNCTIONS, KEYBOARD_ICONS, KEYBOARD_ROWS,
-                                 KEYBOARD_SUBLEGENDS, STADIUM_LAYOUT,
+                                 KEYBOARD_SUBLEGENDS, QUICK_COLOR_PRESETS, STADIUM_LAYOUT,
                                  HARDWARE_EFFECT_NAMES, HARDWARE_ZONES, HARDWARE_TEMPOS)
 from awcc_linux.led_draft import LedDraftStore
 
@@ -22,6 +22,30 @@ class LedPageTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.store = LedDraftStore(Path(self.temp.name) / "led-draft.json")
         self.page = LedPage(self.store)
+
+    def test_busy_keyboard_auto_apply_keeps_latest_color_and_target_after_tab_change(self):
+        from awcc_linux.privileged import ClientResult
+        page = self.page
+        client = page.led_client
+        pending = []
+        with patch.object(client, "request", return_value=True) as send, \
+                patch.object(client, "request_all") as send_all, \
+                patch.object(client, "unavailable_reason", return_value=None), \
+                patch.object(page, "_begin_led_write", return_value=True):
+            page.region_buttons["keyboard"].set_active(True)
+            client.busy = True
+            page._swatch_clicked(None, "#FF0000")
+            page._swatch_clicked(None, "#00FF00")
+            expected = page._hardware_frame("keyboard")[1]
+            page.region_buttons["lid"].set_active(True)
+            client.busy = False
+            with patch("awcc_linux.led_page.GLib.idle_add", side_effect=pending.append):
+                page._hardware_finished(ClientResult(True, "OK"))
+            for callback in pending:
+                callback()
+            send.assert_called_once_with("keyboard", expected, page._hardware_finished)
+            send_all.assert_not_called()
+            self.assertEqual(page._pending_applied_snapshot["region"], "keyboard")
 
     def test_save_and_explicit_reopen_preserve_per_zone_colors_without_helpers(self):
         self.page.region_buttons["power"].set_active(True)
@@ -39,6 +63,15 @@ class LedPageTests(unittest.TestCase):
         self.assertIn("Đã mở", reopened.draft_status.get_text())
         reopened.brightness.set_value(20)
         self.assertIn("chưa lưu", reopened.draft_status.get_text())
+
+    def test_led_controls_remain_available_on_other_kernels(self):
+        from unittest.mock import Mock
+        with patch("awcc_linux.led_control.os.uname", return_value=Mock(release="6.14.0-generic")), \
+                patch("awcc_linux.led_control.LedControlClient.unavailable_reason", return_value=None):
+            page = LedPage(self.store)
+            self.assertTrue(page.hardware_button.get_sensitive())
+            self.assertTrue(page.stream_switch.get_sensitive())
+            page.close()
 
     def test_load_and_save_errors_leave_draft_and_preview_intact(self):
         self.page._save_draft()
@@ -119,7 +152,8 @@ class LedPageTests(unittest.TestCase):
         self.assertNotIn(102, verified)
         self.assertEqual(sum(led_id is None for row in BABC_KEY_IDS for led_id in row), 1)
 
-    def test_hardware_button_sends_one_current_frame_and_excludes_unmapped_zones(self):
+    @patch.object(LedPage, "_begin_led_write", return_value=True)
+    def test_hardware_button_sends_one_current_frame_and_excludes_unmapped_zones(self, _begin_write):
         class FakeClient:
             busy = False
             closed = False
@@ -144,18 +178,45 @@ class LedPageTests(unittest.TestCase):
         self.assertEqual(colors[0], [0, 64, 32, 16])
         self.assertNotIn(None, [item[0] for item in colors])
 
-        page.region_buttons["power"].set_active(True)
-        self.assertTrue(page.hardware_button.get_sensitive())
-        page.hardware_button.emit("clicked")
-        self.assertEqual(client.requested[0], "chassis")
-        self.assertEqual(client.requested[1][0][0], 0)
-
-        page.region_buttons["lid"].set_active(True)
-        page.hardware_button.emit("clicked")
-        self.assertEqual(client.requested[0], "chassis")
-        self.assertEqual(client.requested[1][0][0], 1)
+        import io
+        import json
+        from awcc_linux import led_helper
+        for region in ("power", "lid", "stadium", "all"):
+            page.region_buttons[region].set_active(True)
+            self.assertTrue(page.hardware_button.get_sensitive())
+            page.hardware_button.emit("clicked")
+            self.assertEqual(client.requested[0], "chassis")
+            self.assertEqual([item[0] for item in client.requested[1]], {"power": [0], "lid": [1], "stadium": list(range(10, 20)), "all": [0, 1, *range(10, 20)]}[region])
+            led_helper._read_applied_colors(io.StringIO(json.dumps({"colors": client.requested[1]})))
         page.close()
         self.assertTrue(client.closed)
+
+    def test_stream_waits_for_ready_and_stops_when_helper_exits(self):
+        from unittest.mock import Mock
+        client = Mock()
+        client.busy = False
+        client.unavailable_reason.return_value = None
+        client.operation_reason.return_value = None
+        client.start_keyboard_stream.return_value = True
+        client.stream_status.return_value = "connecting"
+        page = LedPage(self.store, client)
+        page.region_buttons["keyboard"].set_active(True)
+        page.stream_switch.set_active(True)
+        client.request.assert_not_called()
+        client.request_effect.assert_not_called()
+        page._animation_tick()
+        client.send_keyboard_stream_frame.assert_not_called()
+        self.assertIn("kết nối", page.anim_status.get_text())
+        client.stream_status.return_value = "ready"
+        client.send_keyboard_stream_frame.return_value = True
+        page._animation_tick()
+        client.send_keyboard_stream_frame.assert_called_once()
+        client.stream_status.return_value = "failed"
+        page._animation_tick()
+        self.assertFalse(page.stream_switch.get_active())
+        self.assertIn("Không thể", page.anim_status.get_text())
+        client.request_all.assert_not_called()
+        page.close()
 
     def test_regions_and_verified_stadium_order_no_touchpad(self):
         self.assertEqual(set(self.page.region_buttons), {"all", "keyboard", "power", "lid", "stadium"})
@@ -214,10 +275,18 @@ class LedPageTests(unittest.TestCase):
         self.assertTrue(all(value == ("#8D8BFF", 80) for value in self.page.colors.values()))
 
     def test_dynamic_effects_menu_initial_state_and_models(self):
+        self.assertFalse(hasattr(self.page, "preset_combo"))
+        self.assertFalse(hasattr(self.page, "effects_group"))
+        self.assertTrue(self.page.effect_combo.is_ancestor(self.page.editor_group))
         self.assertEqual(self.page.effect_combo.get_selected(), 0)
-        self.assertEqual(self.page.effect_model.get_n_items(), len(DYNAMIC_EFFECTS))
+        self.assertEqual(
+            self.page.effect_model.get_n_items(),
+            len(DYNAMIC_EFFECTS) + len(QUICK_COLOR_PRESETS),
+        )
         for i, name in enumerate(DYNAMIC_EFFECTS):
             self.assertEqual(self.page.effect_model.get_string(i), name)
+        for i, (name, _) in enumerate(QUICK_COLOR_PRESETS):
+            self.assertEqual(self.page.effect_model.get_string(len(DYNAMIC_EFFECTS) + i), name)
 
         self.assertEqual(self.page.speed_scale.get_value(), 1.0)
         self.assertEqual(self.page.direction_combo.get_selected(), 0)
@@ -227,7 +296,7 @@ class LedPageTests(unittest.TestCase):
 
         self.assertFalse(self.page.anim_switch.get_active())
         self.assertIsNone(self.page._anim_timer_id)
-        self.assertIn("20 FPS", self.page.anim_status.get_text())
+        self.assertIn("30 FPS", self.page.anim_status.get_text())
 
     def test_dynamic_effects_selection_starts_and_stops_animation(self):
         self.page.effect_combo.set_selected(1)
@@ -326,32 +395,37 @@ class LedPageTests(unittest.TestCase):
 
         self.page.stealth_button.emit("clicked")
         self.assertIsNone(self.page._anim_timer_id)
-        self.assertEqual(self.page.effect_combo.get_selected(), 0)
+        self.assertEqual(self.page._anim_effect_idx, 0)
+        self.assertEqual(
+            self.page.effect_combo.get_selected(),
+            len(DYNAMIC_EFFECTS) + len(QUICK_COLOR_PRESETS) - 1,
+        )
         self.assertFalse(self.page.anim_switch.get_active())
         self.assertEqual(self.page.hex_entry.get_text(), "#000000")
         self.assertEqual(self.page.brightness.get_value(), 0)
         self.assertTrue(all(c == ("#000000", 0) for c in self.page.colors.values()))
 
     def test_quick_presets_apply_expected_colors_and_effects(self):
-        # Preset 1: Tím Alienware
-        self.page.preset_combo.set_selected(1)
+        base = len(DYNAMIC_EFFECTS)
+        # Unified Preset 0: Mẫu: Tím Alienware
+        self.page.effect_combo.set_selected(base + 0)
         self.assertEqual(self.page.hex_entry.get_text(), "#8D8BFF")
         self.assertEqual(self.page.brightness.get_value(), 80)
-        self.assertEqual(self.page.effect_combo.get_selected(), 0)
+        self.assertEqual(self.page._anim_effect_idx, 0)
 
-        # Preset 2: Cyber Cyan
-        self.page.preset_combo.set_selected(2)
+        # Unified Preset 1: Mẫu: Xanh Cyber Cyan
+        self.page.effect_combo.set_selected(base + 1)
         self.assertEqual(self.page.hex_entry.get_text(), "#00E5D0")
         self.assertEqual(self.page.brightness.get_value(), 100)
 
-        # Preset 5: Stealth Dark
-        self.page.preset_combo.set_selected(5)
+        # Unified Preset 4: Mẫu: Tắt toàn bộ đèn (Dark)
+        self.page.effect_combo.set_selected(base + 4)
         self.assertEqual(self.page.hex_entry.get_text(), "#000000")
         self.assertEqual(self.page.brightness.get_value(), 0)
 
-        # Preset 6: Rainbow Wave
-        self.page.preset_combo.set_selected(6)
-        self.assertEqual(self.page.effect_combo.get_selected(), 1)
+        # Unified Effect 1: Rainbow Wave
+        self.page.effect_combo.set_selected(1)
+        self.assertEqual(self.page._anim_effect_idx, 1)
         self.assertTrue(self.page.anim_switch.get_active())
         self.assertIsNotNone(self.page._anim_timer_id)
         self.page.close()
@@ -430,7 +504,8 @@ class LedPageTests(unittest.TestCase):
         self.assertEqual(self.page.colors["lid"], ("#00E5D0", 90))
         self.assertEqual(self.page.colors["key-0-0"], ("#00E5D0", 90))
 
-    def test_apply_all_and_hardware_effect_buttons_dispatch_requests(self):
+    @patch.object(LedPage, "_begin_led_write", return_value=True)
+    def test_apply_all_and_hardware_effect_buttons_dispatch_requests(self, _begin_write):
         class FakeClient:
             def __init__(self):
                 self.busy = False
@@ -466,6 +541,7 @@ class LedPageTests(unittest.TestCase):
         self.assertEqual(ch[0][0], 0)
         self.assertEqual(ch[1][0], 1)
 
+        page.region_buttons["lid"].set_active(True)
         page.effect_combo.set_selected(2)  # Breathing
         self.assertTrue(page.effect_button.get_sensitive())
         page.effect_button.emit("clicked")
@@ -475,7 +551,8 @@ class LedPageTests(unittest.TestCase):
 
         page.close()
 
-    def test_auto_apply_switch_dispatches_hardware_on_swatch_preset_and_dark(self):
+    @patch.object(LedPage, "_begin_led_write", return_value=True)
+    def test_auto_apply_switch_dispatches_hardware_on_swatch_preset_and_dark(self, _begin_write):
         class FakeClient:
             def __init__(self):
                 self.busy = False
@@ -510,9 +587,9 @@ class LedPageTests(unittest.TestCase):
         page._swatch_clicked(None, "#FF0000")
         self.assertTrue(any(call[0] == "request" and call[1] == "chassis" for call in client.calls))
 
-        # 2. Selecting preset dispatches request_all
+        # 2. Selecting unified color preset dispatches request_all
         client.calls.clear()
-        page.preset_combo.set_selected(2)  # Cyber Cyan
+        page.effect_combo.set_selected(len(DYNAMIC_EFFECTS) + 1)  # Cyber Cyan
         self.assertTrue(any(call[0] == "request_all" for call in client.calls))
 
         # 3. Stealth button dispatches request_all
@@ -569,6 +646,7 @@ class LedPageTests(unittest.TestCase):
         page = LedPage(self.store, client)
 
         # Configure Morph on Zone 0 (power) with fast tempo (60ms) and custom color B
+        page.region_buttons["power"].set_active(True)
         page.hw_effect_combo.set_selected(1)  # Morph
         page.hw_zone_combo.set_selected(1)    # Zone 0 (power)
         page.hw_tempo_combo.set_selected(1)   # Nhanh (60ms)
@@ -644,8 +722,9 @@ class LedPageTests(unittest.TestCase):
         client = FakeClient()
         page = LedPage(self.store, client)
 
-        self.assertTrue(page.anim_sync_button.get_sensitive())
-        page.anim_sync_button.emit("clicked")
+        self.assertFalse(hasattr(page, "anim_sync_button"))
+        self.assertTrue(page.apply_all_button.get_sensitive())
+        page.apply_all_button.emit("clicked")
         self.assertEqual(len(client.calls), 1)
         self.assertEqual(client.calls[0][0], "request_all")
 
@@ -689,26 +768,471 @@ class LedPageTests(unittest.TestCase):
         client = FakeClient()
         page = LedPage(self.store, client)
 
-        # 4 zones in hardware zone model
-        self.assertEqual(page.hw_zone_model.get_n_items(), 4)
-        self.assertIn("Bàn phím", page.hw_zone_model.get_string(3))
+        self.assertEqual(page.hw_zone_model.get_n_items(), 3)
 
-        # Switching to keyboard region sets hw_zone_combo to 3
         page.region_buttons["keyboard"].set_active(True)
-        self.assertEqual(page.hw_zone_combo.get_selected(), 3)
-        self.assertEqual(page.effect_button.get_label(), "Nạp vào Bàn phím")
+        self.assertFalse(page.effect_button.get_sensitive())
 
-        # Emitting click on effect_button dispatches request to keyboard with 84 keys
-        page.effect_button.emit("clicked")
-        self.assertEqual(len(client.calls), 1)
-        action, zone, eff, color, color_b, tempo = client.calls[0]
-        self.assertEqual(action, "request_effect")
-        self.assertEqual(zone, "keyboard")
-
-        # In English, model has English label
         page.set_language("en")
-        self.assertEqual(page.hw_zone_model.get_n_items(), 4)
-        self.assertIn("Keyboard", page.hw_zone_model.get_string(3))
-        self.assertEqual(page.effect_button.get_label(), "Flash to Keyboard")
+        self.assertEqual(page.hw_zone_model.get_n_items(), 3)
+
+        page.region_buttons["power"].set_active(True)
+        self.assertEqual(page.hw_zone_combo.get_selected(), 1)
+        page.region_buttons["keyboard"].set_active(True)
+        self.assertFalse(page.effect_button.get_sensitive())
+        self.assertEqual(page.hw_zone_combo.get_selected(), 1)
+        page.region_buttons["all"].set_active(True)
+        self.assertEqual(page.hw_zone_combo.get_selected(), 1)
 
         page.close()
+
+    def test_partial_stream_failure_and_region_change_stop_streams(self):
+        from unittest.mock import Mock
+        client = Mock()
+        client.busy = False
+        client.unavailable_reason.return_value = None
+        client.operation_reason.return_value = None
+        client.start_keyboard_stream.return_value = True
+        client.start_chassis_stream.return_value = False
+        page = LedPage(self.store, client)
+
+        page.region_buttons["all"].set_active(True)
+        page.stream_switch.set_active(True)
+        self.assertFalse(page.stream_switch.get_active())
+        client.stop_keyboard_stream.assert_called_once()
+        client.stop_chassis_stream.assert_called_once()
+
+        client.reset_mock()
+        client.start_chassis_stream.return_value = True
+        page.stream_switch.set_active(True)
+        self.assertTrue(page.stream_switch.get_active())
+
+        page.region_buttons["keyboard"].set_active(True)
+        self.assertFalse(page.stream_switch.get_active())
+        self.assertGreaterEqual(client.stop_keyboard_stream.call_count, 1)
+        self.assertGreaterEqual(client.stop_chassis_stream.call_count, 1)
+        page.close()
+
+    @patch.object(LedPage, "_begin_led_write", return_value=True)
+    def test_stop_animation_silently_prevents_stale_auto_apply_write(self, _begin_write):
+        class FakeClient:
+            def __init__(self):
+                self.busy = False
+                self.closed = False
+                self.calls = []
+
+            def unavailable_reason(self, _target):
+                return None
+
+            def operation_reason(self, _op):
+                return None
+
+            def start_keyboard_stream(self):
+                return True
+
+            def start_chassis_stream(self):
+                return True
+
+            def stop_keyboard_stream(self):
+                pass
+
+            def stop_chassis_stream(self):
+                pass
+
+            def request(self, target, colors, callback):
+                self.calls.append(("request", target, colors))
+                return True
+
+            def request_all(self, kb, ch, callback):
+                self.calls.append(("request_all", kb, ch))
+                return True
+
+            def request_effect(self, zone, eff, c, cb, tempo, callback):
+                self.calls.append(("request_effect", zone, eff))
+                return True
+
+            def close(self):
+                self.closed = True
+
+        client = FakeClient()
+        page = LedPage(self.store, client)
+        page.auto_apply_switch.set_active(True)
+
+        # Stealth Dark while streaming -> single request_all with #000000
+        page.stream_switch.set_active(True)
+        client.calls.clear()
+        page.stealth_button.emit("clicked")
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(client.calls[0][0], "request_all")
+        self.assertTrue(all(rgb == [0, 0, 0] for _, *rgb in client.calls[0][1]))
+
+        # Preset change while streaming -> single request_all with new preset colors (#00E5D0)
+        page.stream_switch.set_active(True)
+        client.calls.clear()
+        page.effect_combo.set_selected(len(DYNAMIC_EFFECTS) + 1)  # Cyber Cyan
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(client.calls[0][0], "request_all")
+        self.assertNotEqual(client.calls[0][1][0][1:], [0, 0, 0])
+
+        # Profile lighting sync while streaming -> single request_all, no request_effect shortcut
+        page.stream_switch.set_active(True)
+        page.sync_switch.set_active(True)
+        client.calls.clear()
+        page.apply_profile_lighting("quiet")
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(client.calls[0][0], "request_all")
+
+        page.close()
+
+    @patch.object(LedPage, "_begin_led_write", return_value=True)
+    def test_auto_apply_effect_shortcut_only_runs_for_single_chassis_zone(self, _begin_write):
+        class FakeClient:
+            def __init__(self):
+                self.busy = False
+                self.closed = False
+                self.calls = []
+
+            def unavailable_reason(self, _target):
+                return None
+
+            def request(self, target, colors, callback):
+                self.calls.append(("request", target, colors))
+                return True
+
+            def request_all(self, kb, ch, callback):
+                self.calls.append(("request_all", kb, ch))
+                return True
+
+            def request_effect(self, zone, eff, c, cb, tempo, callback):
+                self.calls.append(("request_effect", zone, eff))
+                return True
+
+            def close(self):
+                self.closed = True
+
+        client = FakeClient()
+        page = LedPage(self.store, client)
+        page.auto_apply_switch.set_active(True)
+
+        # Rainbow Wave on entire system should dispatch request_all, not request_effect
+        page.region_buttons["all"].set_active(True)
+        client.calls.clear()
+        page.effect_combo.set_selected(1)
+        self.assertEqual([c[0] for c in client.calls], ["request_all"])
+
+        # Keyboard region with active effect should apply keyboard frame, not chassis effect
+        client.calls.clear()
+        page.region_buttons["keyboard"].set_active(True)
+        page._swatch_clicked(None, "#FF0000")
+        self.assertEqual([(c[0], c[1]) for c in client.calls], [("request", "keyboard")])
+
+        # Single chassis zone (power) with active effect still uses chassis hardware effect
+        client.calls.clear()
+        page.region_buttons["power"].set_active(True)
+        page._swatch_clicked(None, "#00FF00")
+        self.assertEqual([(c[0], c[1]) for c in client.calls], [("request_effect", 0)])
+
+        page.close()
+
+    def test_region_change_load_draft_and_reset_while_streaming_skip_stale_writes(self):
+        from unittest.mock import Mock
+        client = Mock()
+        client.busy = False
+        client.unavailable_reason.return_value = None
+        client.operation_reason.return_value = None
+        client.start_keyboard_stream.return_value = True
+        client.start_chassis_stream.return_value = True
+        page = LedPage(self.store, client)
+        page.auto_apply_switch.set_active(True)
+
+        # Save a draft first so _load_draft succeeds
+        page._save_draft()
+
+        # Keyboard stream stays active when switching to chassis zones (without stale writes),
+        # and stops cleanly when switching to 'all'.
+        page.stream_switch.set_active(True)
+        client.request.reset_mock()
+        client.request_all.reset_mock()
+        client.request_effect.reset_mock()
+        page.region_buttons["stadium"].set_active(True)
+        self.assertTrue(page.stream_switch.get_active())
+        client.stop_keyboard_stream.assert_not_called()
+        client.request.assert_not_called()
+        client.request_all.assert_not_called()
+        client.request_effect.assert_not_called()
+
+        page.region_buttons["all"].set_active(True)
+        self.assertFalse(page.stream_switch.get_active())
+        client.stop_keyboard_stream.assert_called()
+        client.request.assert_not_called()
+        client.request_all.assert_not_called()
+        client.request_effect.assert_not_called()
+
+        # _load_draft while streaming restores preview without writing old colors
+        page.region_buttons["keyboard"].set_active(True)
+        page.stream_switch.set_active(True)
+        client.request.reset_mock()
+        client.request_all.reset_mock()
+        page._load_draft()
+        self.assertFalse(page.stream_switch.get_active())
+        client.request.assert_not_called()
+        client.request_all.assert_not_called()
+
+        # _reset while streaming restores defaults without writing old colors
+        page.stream_switch.set_active(True)
+        client.request.reset_mock()
+        client.request_all.reset_mock()
+        page._reset()
+        self.assertFalse(page.stream_switch.get_active())
+        client.request.assert_not_called()
+        client.request_all.assert_not_called()
+
+        # English hardware effect status uses English effect name and stream error translations exist
+        page.set_language("en")
+        page.region_buttons["lid"].set_active(True)
+        page._apply_hardware_effect()
+        self.assertIn("Breathing (Single Color)", page.hw_effect_status.get_text())
+        self.assertEqual(
+            page._t("Không thể gửi frame bàn phím; đã dừng truyền phát."),
+            "Could not send keyboard frame; streaming stopped.",
+        )
+        self.assertEqual(
+            page._t("Không thể gửi frame khung máy; đã dừng truyền phát."),
+            "Could not send chassis frame; streaming stopped.",
+        )
+
+        page.close()
+
+    def test_per_zone_hw_configs_persist_across_region_switches(self):
+        page = self.page
+        page.region_buttons["stadium"].set_active(True)
+        page.hw_effect_combo.set_selected(4)   # Rainbow Wave
+        page.hw_tempo_combo.set_selected(1)    # Fast (60ms)
+
+        page.region_buttons["lid"].set_active(True)
+        self.assertEqual(page.hw_effect_combo.get_selected(), 0)  # Default Breathing for lid
+        page.hw_effect_combo.set_selected(1)   # Morph
+        page.hw_color_b_entry.set_text("#FF0080")
+        page.hw_tempo_combo.set_selected(2)    # Slow (150ms)
+
+        page.region_buttons["stadium"].set_active(True)
+        self.assertEqual(page.hw_effect_combo.get_selected(), 4)
+        self.assertEqual(page.hw_tempo_combo.get_selected(), 1)
+        self.assertFalse(page.hw_color_b_row.get_visible())
+
+        page.region_buttons["lid"].set_active(True)
+        self.assertEqual(page.hw_effect_combo.get_selected(), 1)
+        self.assertEqual(page.hw_tempo_combo.get_selected(), 2)
+        self.assertEqual(page.hw_color_b_entry.get_text(), "#FF0080")
+        self.assertTrue(page.hw_color_b_row.get_visible())
+
+    def test_partial_keyboard_success_and_save_failure_keep_restore_locked(self):
+        from unittest.mock import Mock
+        from awcc_linux.application import restore_saved_led
+        from awcc_linux.led_draft import LedAppliedStore
+        from awcc_linux.privileged import ClientResult
+        client = Mock()
+        client.busy = False
+        client.unavailable_reason.return_value = None
+        client._chassis_effects = {}
+        client._chassis_static = {}
+        store = LedAppliedStore(Path(self.temp.name) / "partial.json")
+        page = LedPage(self.store, led_client=client, applied_store=store)
+        store.begin_write()
+        page._pending_applied_snapshot = page._capture_applied_snapshot()
+        page._pending_applied_snapshot["region"] = "all"
+        page._hardware_finished(ClientResult(False, "chassis failed", applied_regions=("keyboard",)))
+        self.assertEqual(store.load()["applied_regions"], ["keyboard"])
+        self.assertTrue(store.restore_blocked())
+        self.assertEqual(restore_saved_led(store=store, client=Mock()), 1)
+        page._pending_applied_snapshot = page._capture_applied_snapshot()
+        with patch.object(store, "save", side_effect=OSError("disk full")):
+            page._hardware_finished(ClientResult(True, "sent"))
+        self.assertTrue(store.restore_blocked())
+        self.assertIn("Không lưu được", page.hardware_status.get_text())
+        self.assertTrue(page._begin_led_write())
+        page._pending_applied_snapshot = page._capture_applied_snapshot()
+        page._pending_applied_snapshot["region"] = "keyboard"
+        page._hardware_finished(ClientResult(True, "keyboard applied"))
+        self.assertTrue(store.restore_blocked())
+        self.assertTrue(page._begin_led_write())
+        page._pending_applied_snapshot = page._capture_applied_snapshot()
+        page._pending_applied_snapshot["region"] = "all"
+        page._hardware_finished(ClientResult(True, "all applied"))
+        self.assertFalse(store.restore_blocked())
+        page.close()
+
+    def test_applied_state_persists_only_on_hardware_success_and_restores_without_writes(self):
+        from unittest.mock import Mock
+        from awcc_linux.led_draft import LedAppliedStore
+        from awcc_linux.privileged import ClientResult
+
+        client = Mock()
+        client.busy = False
+        client.unavailable_reason.return_value = None
+        client.stream_status.return_value = "failed"
+        client._chassis_effects = {}
+        client._chassis_static = {}
+        client.request_all.return_value = True
+        client.request_effect.return_value = True
+
+        applied_store = LedAppliedStore(Path(self.temp.name) / "led-applied.json")
+        page = LedPage(self.store, led_client=client, applied_store=applied_store)
+        page.region_buttons["power"].set_active(True)
+        page.hex_entry.set_text("#123456")
+        page.brightness.set_value(60)
+        page.hw_effect_combo.set_selected(2)  # Spectrum
+
+        # A partial operation records only its confirmed region.
+        page._pending_applied_snapshot = page._capture_applied_snapshot()
+        page._hardware_finished(ClientResult(True, "partial"))
+        self.assertEqual(applied_store.load()["applied_regions"], ["power"])
+
+        # An animated frame records the exact RGB sent, not the preview base color.
+        snapshot = page._capture_applied_snapshot()
+        snapshot["animated"] = True
+        page._snapshot_frame(snapshot, [], [[0, 1, 2, 3]])
+        page._pending_applied_snapshot = snapshot
+        page._hardware_finished(ClientResult(True, "animated frame"))
+        self.assertEqual(applied_store.load()["zones"]["power"], ("#010203", 100))
+
+        # A failed Apply All leaves the previous record intact.
+        before_failure = applied_store.path.read_bytes()
+        page.apply_all_button.emit("clicked")
+        page._hardware_finished(ClientResult(False, "Failed test"))
+        self.assertEqual(applied_store.path.read_bytes(), before_failure)
+
+        # A full successful frame establishes a known baseline for later partial writes.
+        page.apply_all_button.emit("clicked")
+        page._hardware_finished(ClientResult(True, "Applied"))
+        self.assertTrue(applied_store.path.exists())
+        old_lid = applied_store.load()["zones"]["lid"]
+        page.colors["lid"] = ("#FF0000", 100)
+        page._pending_applied_snapshot = page._capture_applied_snapshot()
+        page.restore_boot_switch.set_active(False)
+        page._hardware_finished(ClientResult(True, "partial"))
+        self.assertEqual(applied_store.load()["zones"]["lid"], old_lid)
+        self.assertFalse(applied_store.load()["restore_on_boot"])
+        page.restore_boot_switch.set_active(True)
+
+        # Flash chip effect -> succeeds -> persist its region over that baseline.
+        client._chassis_effects = {
+            "power": {
+                "zone": 0,
+                "effect": "spectrum",
+                "color": [18, 52, 86],
+                "color_b": [0, 229, 208],
+                "tempo": 100,
+            }
+        }
+        page.effect_button.emit("clicked")
+        page._hardware_finished(ClientResult(True, "Flashed"))
+        self.assertTrue(applied_store.path.exists())
+
+        # Reopening restores UI values but leaves live hardware state unknown.
+        reopened_client = Mock()
+        reopened_client.busy = False
+        reopened_client.unavailable_reason.return_value = None
+        reopened_client.stream_status.return_value = "failed"
+        reopened_client._chassis_effects = {}
+        reopened_client._chassis_static = {}
+
+        reopened = LedPage(self.store, led_client=reopened_client, applied_store=applied_store)
+        reopened_client.request.assert_not_called()
+        reopened_client.request_all.assert_not_called()
+        reopened_client.request_effect.assert_not_called()
+        self.assertEqual(reopened.colors["power"], ("#123456", 60))
+        self.assertEqual(reopened.hw_zone_configs["power"]["effect"], 2)
+        self.assertEqual(reopened_client._chassis_effects, {})
+        self.assertTrue(reopened.restore_boot_switch.get_active())
+
+        # Toggling switch persists restore_on_boot without hardware writes
+        reopened.restore_boot_switch.set_active(False)
+        self.assertFalse(applied_store.load()["restore_on_boot"])
+        reopened_client.request_all.assert_not_called()
+
+        # Language switch updates restore_boot_row and ram_hex_expander labels cleanly
+        reopened.set_language("en")
+        self.assertEqual(reopened.restore_boot_row.get_title(), "Restore LEDs on Startup")
+        self.assertEqual(reopened.ram_hex_expander.get_title(), "RAM Hex Packets (0xFFFF / BABC)")
+        buf = reopened.ram_hex_view.get_buffer()
+        hex_text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        self.assertIn("00 03 21 00 04 ff ff", hex_text)
+        self.assertIn("00 03 23 01 00 01 00", hex_text)
+        self.assertIn("cc 8c 02 00", hex_text)
+        self.assertIn("Last Applied State in Volatile RAM", hex_text)
+        reopened.set_language("vi")
+        self.assertEqual(reopened.restore_boot_row.get_title(), "Khôi phục LED khi khởi động")
+        self.assertEqual(reopened.ram_hex_expander.get_title(), "Mã hex gói tin RAM (0xFFFF / BABC)")
+        reopened.close()
+        page.close()
+
+    def test_hardware_apply_group_is_placed_at_bottom(self):
+        self.assertIs(self.page.get_last_child(), self.page.hardware_group)
+
+    def test_color_controls_visibility_follows_selected_effect(self):
+        # Keyboard starts on Static (0): color picker visible, speed/direction hidden
+        self.assertTrue(self.page.custom_color_row.get_visible())
+        self.assertTrue(self.page.swatches_box.get_visible())
+        self.assertTrue(self.page.brightness_row.get_visible())
+        self.assertTrue(self.page.effect_combo.get_visible())
+        self.assertFalse(self.page.speed_row.get_visible())
+        self.assertFalse(self.page.direction_combo.get_visible())
+
+        # Software effects that use color: Static (0), Breathing (2), Knight Rider (4)
+        for idx in range(len(DYNAMIC_EFFECTS)):
+            self.page.effect_combo.set_selected(idx)
+            expected = idx in (0, 2, 4)
+            self.assertEqual(self.page.custom_color_row.get_visible(), expected, f"dynamic idx={idx}")
+            self.assertEqual(self.page.swatches_box.get_visible(), expected, f"dynamic idx={idx}")
+            self.assertEqual(self.page.speed_row.get_visible(), idx > 0, f"speed idx={idx}")
+            self.assertEqual(self.page.direction_combo.get_visible(), idx > 0, f"dir idx={idx}")
+            self.assertTrue(self.page.brightness_row.get_visible())
+            self.assertTrue(self.page.effect_combo.get_visible())
+
+        # Quick color preset inside unified dropdown shows color picker and hides speed/direction
+        self.page.effect_combo.set_selected(len(DYNAMIC_EFFECTS) + 1)  # Cyber Cyan
+        self.assertTrue(self.page.custom_color_row.get_visible())
+        self.assertTrue(self.page.swatches_box.get_visible())
+        self.assertFalse(self.page.speed_row.get_visible())
+        self.assertFalse(self.page.direction_combo.get_visible())
+
+        # Hardware zones (power/lid/stadium): Breathing (0), Morph (1), Pulse (3) need color;
+        # Spectrum (2) and Rainbow (4) hide color picker; keyboard effect dropdown is hidden.
+        self.page.region_buttons["lid"].set_active(True)
+        self.assertFalse(self.page.effect_combo.get_visible())
+        self.assertFalse(self.page.speed_row.get_visible())
+        for hw_idx in range(len(HARDWARE_EFFECT_NAMES)):
+            self.page.hw_effect_combo.set_selected(hw_idx)
+            expected = hw_idx in (0, 1, 3)
+            self.assertEqual(self.page.custom_color_row.get_visible(), expected, f"hw idx={hw_idx}")
+            self.assertEqual(self.page.swatches_box.get_visible(), expected, f"hw idx={hw_idx}")
+
+        # Leaving lid on Rainbow (hidden) and switching back to keyboard (Breathing) shows color picker
+        self.page.hw_effect_combo.set_selected(4)
+        self.assertFalse(self.page.custom_color_row.get_visible())
+        self.page.region_buttons["keyboard"].set_active(True)
+        self.assertTrue(self.page.custom_color_row.get_visible())
+        self.assertTrue(self.page.swatches_box.get_visible())
+
+        # Reset restores Static -> color picker visible
+        self.page.effect_combo.set_selected(1)
+        self.assertFalse(self.page.custom_color_row.get_visible())
+        self.page._reset()
+        self.assertTrue(self.page.custom_color_row.get_visible())
+        self.assertTrue(self.page.swatches_box.get_visible())
+        self.page.close()
+
+    def test_keyboard_animation_does_not_overwrite_lid_hw_effect_and_all_maps_rainbow_correctly(self):
+        self.page.region_buttons["lid"].set_active(True)
+        self.page.hw_effect_combo.set_selected(3)  # Pulse on lid
+        self.assertEqual(self.page.hw_zone_configs["lid"]["effect"], 3)
+
+        self.page.region_buttons["keyboard"].set_active(True)
+        self.page.effect_combo.set_selected(1)  # Rainbow Wave on keyboard only
+        self.assertEqual(self.page.hw_zone_configs["lid"]["effect"], 3)
+
+        self.page.region_buttons["all"].set_active(True)
+        self.page.effect_combo.set_selected(1)  # Rainbow Wave on all -> hardware Rainbow (4), not Morph (1)
+        self.assertEqual(self.page.hw_effect_combo.get_selected(), 4)
+        self.page.close()

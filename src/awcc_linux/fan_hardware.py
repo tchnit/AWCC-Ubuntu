@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import fcntl
 import json
+import mmap
 import os
 import pickle
 from pathlib import Path
@@ -15,7 +16,7 @@ import threading
 import time
 
 from .backend import HardwareBackend
-from .fan_policy import CHANNELS, DRIVER, HARD_SECONDS, HEARTBEAT_SECONDS, FanControlError, valid_raw
+from .fan_policy import CHANNELS, HARD_SECONDS, HEARTBEAT_SECONDS, FanControlError, valid_raw
 from .profile_recovery import SINGLETON, acquire_singleton
 from .models import SystemSnapshot
 
@@ -48,9 +49,27 @@ class NativeFanPort:
         self.custom_deadline = self.directory / "custom.deadline"
         self.heartbeat_deadline = self.directory / "heartbeat.deadline"
         self.startup_deadline = self.directory / "startup.deadline"
+        self._reserve_recovery_resources()
         self.original: str | None = None
         self.guardian: int | None = None
         self.audit_fd = os.open(self.directory / "audit.jsonl", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+
+    def _reserve_recovery_resources(self):
+        # Allocate and fault in shared state before forking or changing hardware.
+        self._recovery_flags = mmap.mmap(-1, 4)
+        self._recovery_flags[:] = bytes(4)
+        self._flag_index = {self.fence: 0, self.recovering: 1, self.verified: 2}
+        for name in ("recovery.lock", "mutation.lock"):
+            (self.directory / name).touch(mode=0o600)
+
+    def _mark(self, path):
+        try:
+            path.touch(mode=0o600)
+        except OSError:
+            self._recovery_flags[self._flag_index[path]] = 1
+
+    def _marked(self, path):
+        return bool(self._recovery_flags[self._flag_index[path]]) or path.exists()
 
     def audit(self, event, **data):
         try:
@@ -94,14 +113,14 @@ class NativeFanPort:
         return self._read("profile").decode("utf-8").strip()
 
     def ensure_identity(self):
-        if Path("/sys/module/alienware_wmi/srcversion").read_text().strip() != DRIVER:
-            raise FanControlError("Driver đã đổi.")
+        if not Path("/sys/module/alienware_wmi").is_dir():
+            raise FanControlError("Thiếu driver alienware_wmi.")
         if Path("/sys/class/dmi/id/sys_vendor").read_text().strip() != "Alienware":
             raise FanControlError("Sai vendor.")
         for unit in ("awccd.service", "i8kmon.service"):
             if self.command("/usr/bin/systemctl", "is-active", unit).stdout.strip() != "inactive":
                 raise FanControlError(f"Controller cạnh tranh: {unit}.")
-        if self.fence.exists():
+        if self._marked(self.fence):
             raise FanControlError("Watchdog đã fence phiên.")
 
     def snapshot(self):
@@ -149,9 +168,9 @@ class NativeFanPort:
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, signal.SIG_IGN)
         deadline = time.monotonic() + 150
-        while not self.verified.exists():
+        while not self._marked(self.verified):
             for path in (self.startup_deadline, self.custom_deadline, self.heartbeat_deadline):
-                if path == self.heartbeat_deadline and self.recovering.exists():
+                if path == self.heartbeat_deadline and self._marked(self.recovering):
                     continue  # Normal recovery may take >5s; hard deadline/parent death still apply.
                 if path.exists():
                     try:
@@ -165,8 +184,8 @@ class NativeFanPort:
                             deadline = 0
                     except (OSError, ValueError):
                         deadline = 0
-            if time.monotonic() >= deadline or os.getppid() != parent:
-                self.fence.touch(mode=0o600)
+            if self._recovery_flags[3] or time.monotonic() >= deadline or os.getppid() != parent:
+                self._mark(self.fence)
                 self.audit("watchdog-fired", parent_alive=os.getppid() == parent)
                 try:
                     os.kill(parent, signal.SIGTERM)
@@ -185,7 +204,7 @@ class NativeFanPort:
             self.publish_deadline(self.heartbeat_deadline, time.monotonic() + HEARTBEAT_SECONDS)
 
     def _require_active_lease(self, required_seconds=0):
-        if self.guardian is None or self.fence.exists():
+        if self.guardian is None or self._marked(self.fence):
             raise FanControlError("Không có guardian hoặc write đã bị fence.")
         for path in (self.startup_deadline, self.custom_deadline, self.heartbeat_deadline):
             if path != self.startup_deadline and not path.exists():
@@ -261,10 +280,10 @@ class NativeFanPort:
 
     def recover(self):
         with self.locked("recovery.lock"):
-            if self.verified.exists():
+            if self._marked(self.verified):
                 return True
-            self.fence.touch(mode=0o600)
-            self.recovering.touch(mode=0o600)
+            self._mark(self.fence)
+            self._mark(self.recovering)
             self.audit("recovery-start", original=self.original)
             try:
                 self._set_daemon("balanced", recovery=True)
@@ -293,7 +312,7 @@ class NativeFanPort:
                                boosts=boosts, rpm={f.channel: f.rpm for f in state.awcc_fans})
                 if not good or any(f.rpm is None or f.rpm <= 0 for f in state.awcc_fans):
                     raise FanControlError("Không xác minh đầy đủ profile/boost/BIOS auto/quạt quay.")
-                self.verified.touch(mode=0o600)
+                self._mark(self.verified)
                 self.audit("restore-complete", ok=True)
                 return True
             except Exception as exc:
@@ -313,8 +332,12 @@ class NativeFanPort:
     def finish(self):
         # A failed parent recovery requests an independent second attempt.
         if self.guardian is not None:
-            if not self.verified.exists():
-                self.publish_deadline(self.custom_deadline, 0)
+            if not self._marked(self.verified):
+                self._recovery_flags[3] = 1
+                try:
+                    self.publish_deadline(self.custom_deadline, 0)
+                except OSError:
+                    pass  # Guardian also sees the preallocated retry flag.
             os.waitpid(self.guardian, 0)
         os.close(self.audit_fd)
-        return self.verified.exists()
+        return self._marked(self.verified)

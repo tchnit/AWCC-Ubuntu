@@ -200,7 +200,6 @@ class FanDeploymentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             record = Path(directory)/"verified.json"
             data = {"protocol":1,"model":fan_integrity.MODEL,"bios":fan_integrity.BIOS,
-                    "kernel":fan_integrity.KERNEL,"driver":fan_integrity.DRIVER,
                     "payload_sha256":"test-digest","status":"e2e-verified"}
             with patch.object(fan_integrity,"DEPLOYMENT",record), patch.object(fan_integrity,"fan_candidate_reason",return_value=None), patch.object(fan_integrity,"protected",return_value=True), patch.object(fan_integrity,"payload_digest",return_value="test-digest"):
                 record.write_text(json.dumps(data))

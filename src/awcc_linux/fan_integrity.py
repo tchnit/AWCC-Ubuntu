@@ -4,22 +4,15 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-import stat
 
-from .fan_policy import BIOS, DRIVER, KERNEL, MODEL, PROTOCOL
-from .helper_integrity import HELPER_LIBRARY, HELPER_MODULES, helper_payload_reason
+from .fan_policy import BIOS, MODEL, PROTOCOL
+from .helper_integrity import HELPER_LIBRARY, HELPER_MODULES, helper_payload_reason, protected
 from .fan_experimental import MEASURED_CORE, MEASURED_PAYLOAD, measured_core_digest
 
 FAN_MODULES = ("fan_policy.py", "fan_session.py", "fan_hardware.py", "fan_helper.py", "fan_integrity.py", "fan_experimental.py")
 FAN_HELPER = Path("/usr/libexec/awcc-fan-helper")
 DEPLOYMENT = HELPER_LIBRARY.parent / "fan-control-verified.json"
 EXPERIMENTAL = HELPER_LIBRARY.parent / "fan-experimental-enabled.json"
-
-
-def protected(path: Path, *, directory=False) -> bool:
-    meta = path.lstat()
-    correct = stat.S_ISDIR(meta.st_mode) if directory else stat.S_ISREG(meta.st_mode)
-    return correct and meta.st_uid == 0 and not meta.st_mode & 0o022
 
 
 def payload_digest(directory: Path = HELPER_LIBRARY) -> str:
@@ -57,7 +50,7 @@ def fan_deployment_reason() -> str | None:
             return "Chứng nhận fan helper không được root bảo vệ."
         data = json.loads(DEPLOYMENT.read_text())
         expected = {"protocol": PROTOCOL, "model": MODEL, "bios": BIOS,
-                    "kernel": KERNEL, "driver": DRIVER, "payload_sha256": payload_digest(),
+                    "payload_sha256": payload_digest(),
                     "status": "e2e-verified"}
         if data != expected:
             return "Fan helper chưa được kiểm chứng end-to-end đúng payload/hardware này."
@@ -67,8 +60,8 @@ def fan_deployment_reason() -> str | None:
 
 
 def experimental_record() -> dict:
-    return {"protocol": PROTOCOL, "model": MODEL, "bios": BIOS, "kernel": KERNEL,
-            "driver": DRIVER, "payload_sha256": payload_digest(),
+    return {"protocol": PROTOCOL, "model": MODEL, "bios": BIOS,
+            "payload_sha256": payload_digest(),
             "measured_payload_sha256": MEASURED_PAYLOAD, "measured_core_sha256": MEASURED_CORE,
             "status": "operator-opt-in", "mode": "experimental-limited"}
 

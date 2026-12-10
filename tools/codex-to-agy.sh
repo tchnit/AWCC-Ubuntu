@@ -25,7 +25,7 @@ Usage: $0 [OPTIONS] "<task_description>"
        $0 [OPTIONS] -f <prompt_file>
 
 Options:
-  -m, --mode <mode>        Execution mode: 'plan' (analysis/no edits) or 'auto' (scoped implementation) [default: plan]
+  -m, --mode <mode>        Execution mode: 'plan' (analysis/no edits) or 'auto' (scoped implementation; mapped to accept-edits for this account) [default: plan]
   -t, --timeout <seconds>  Execution timeout (e.g., '120s', '300s') [default: 180s]
   -o, --format <format>    Output format: 'json' or 'text' [default: json]
   -f, --file <path>        Read task description from a file
@@ -80,6 +80,12 @@ if [ -z "${TASK:-}" ]; then
 fi
 
 cd "$WORKSPACE_DIR"
+
+# This account rejects auto and silently falls back to its default mode, which
+# leaves delegated implementation turns running until the print timeout.
+if [ "$MODE" = "auto" ]; then
+    MODE="accept-edits"
+fi
 
 # Execute agy with authorized headless execution parameters
 exec "$AGY_BIN" \

@@ -19,5 +19,8 @@ alienware-control-center = "awcc_linux.application:main"
 [tool.setuptools]
 package-dir = {"" = "src"}
 
+[tool.setuptools.package-data]
+awcc_linux = ["icons/hicolor/scalable/apps/*.svg"]
+
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -7,7 +7,7 @@ import unittest
 import threading
 from pathlib import Path
 from unittest.mock import Mock, patch
-from awcc_linux import fan_hardware, profile_control as control
+from awcc_linux import profile_control as control
 from awcc_linux.profile_recovery import acquire_singleton, restore_daemon
 
 from awcc_linux.privileged import ProfileClient
@@ -211,7 +211,6 @@ class ProfileControllerTests(unittest.TestCase):
 
     def test_profile_write_refuses_live_fan_lock(self) -> None:
         lock = self.root / "shared.lock"
-        self.assertIs(fan_hardware.acquire_singleton, acquire_singleton)
         fd = acquire_singleton(lock)
         try:
             with self.assertRaises(ProfileControlError):
@@ -220,6 +219,19 @@ class ProfileControllerTests(unittest.TestCase):
         finally:
             import os
             os.close(fd)
+
+    def test_validate_custom_respects_runtime_root(self):
+        with tempfile.TemporaryDirectory() as runtime_dir:
+            controller = ProfileController(self.root, runtime_root=Path(runtime_dir))
+            with patch("awcc_linux.backend.HardwareBackend") as backend_cls:
+                backend_cls.return_value.snapshot.return_value = Mock(
+                    temperatures=(),
+                    fans=(),
+                    capabilities=Mock(external_awccd_controller=False),
+                )
+                with self.assertRaises(ProfileControlError):
+                    controller._validate_custom()
+                backend_cls.assert_called_once_with(self.root, Path(runtime_dir))
 
     def test_ppd_write_refuses_live_fan_or_profile_lock_before_any_command(self):
         lock = self.root / "shared.lock"

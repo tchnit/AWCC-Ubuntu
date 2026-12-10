@@ -1,57 +1,32 @@
-"""Bounded trials and one-frame writes for the reviewed x17 R1 BABC keyboard."""
+"""One-frame writes and streaming for the reviewed x17 R1 BABC keyboard."""
 from __future__ import annotations
 
-import colorsys
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import select
 import signal
 import stat
 import struct
 import sys
 import time
 
-from .led_helper import protected_fd, reject_competing_handles
+from .led_helper import (
+    protected_fd,
+    read_latest_stream_line,
+    reject_competing_handles,
+    unique_json_pairs,
+)
 
 
-COMMAND = "test-babc-photo-map-3x15s-cyan-final"
-HIGH_COMMAND = "test-babc-photo-map-96-135-3x15s-cyan-0-135-final"
-UNIQUE_COMMAND = "test-babc-unique-0-135-15s-cyan-final"
-UNIQUE_NO_RECOVERY_COMMAND = "test-babc-unique-0-135-no-recovery"
 APPLY_COMMAND = "apply-babc-frame"
 STREAM_COMMAND = "stream-babc-frames"
+MAX_STREAM_LINE_BYTES = 16_384
 DESCRIPTOR_HASH = "b552e49c3a7ed64aba7c2f1889a2563b17bf80ad270430ad4d5954237c9bb24f"
 REPORT_SIZE = 64
 HIDIOCSFEATURE_64 = 0xC0404806
-HOLD_SECONDS = 15
-CANDIDATE_IDS = tuple(range(96))
-HIGH_CANDIDATE_IDS = tuple(range(96, 136))
-RECOVERY_IDS = tuple(range(136))
-PALETTE = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 255))
-CYAN = (0, 255, 255)
-PHOTO_FRAMES = tuple(
-    tuple((index, PALETTE[(index // (len(PALETTE) ** frame)) % len(PALETTE)])
-          for index in CANDIDATE_IDS)
-    for frame in range(3)
-)
-CYAN_FRAME = tuple((index, CYAN) for index in CANDIDATE_IDS)
-HIGH_PHOTO_FRAMES = tuple(
-    tuple((index, PALETTE[((index - HIGH_CANDIDATE_IDS[0])
-                           // (len(PALETTE) ** frame)) % len(PALETTE)])
-          for index in HIGH_CANDIDATE_IDS)
-    for frame in range(3)
-)
-FULL_CYAN_FRAME = tuple((index, CYAN) for index in RECOVERY_IDS)
-UNIQUE_COLORS = tuple(
-    tuple(round(channel * 255) for channel in
-          colorsys.hsv_to_rgb((index + 0.5) / len(RECOVERY_IDS), 1, 1))
-    for index in RECOVERY_IDS
-)
-UNIQUE_FRAME = tuple(zip(RECOVERY_IDS, UNIQUE_COLORS))
 VERIFIED_IDS = (
     *range(16), *range(20, 33), 34, 19, 40, *range(42, 54), 55, 16,
     60, *range(62, 73), 74, 18, 80, *range(83, 93), 94, 114, 17,
@@ -65,20 +40,13 @@ def report(*payload):
     return bytes((0xCC, *payload)) + bytes(REPORT_SIZE - 1 - len(payload))
 
 
-def color_reports(colors, allow_applied=False):
-    if allow_applied:
-        if tuple(index for index, _rgb in colors) != VERIFIED_IDS:
-            raise ValueError("A complete reviewed BABC key set is required.")
-        if any(type(index) is not int or type(rgb) is not tuple or len(rgb) != 3
-               or any(type(value) is not int or not 0 <= value <= 255 for value in rgb)
-               for index, rgb in colors):
-            raise ValueError("Invalid BABC RGB value.")
-    elif colors != UNIQUE_FRAME:
-        if tuple(index for index, _rgb in colors) not in (
-                CANDIDATE_IDS, HIGH_CANDIDATE_IDS, RECOVERY_IDS):
-            raise ValueError("Only the fixed candidate index set is allowed.")
-        if any(rgb not in PALETTE and rgb != CYAN for _index, rgb in colors):
-            raise ValueError("Only the fixed photo palette is allowed.")
+def color_reports(colors, allow_applied=True):
+    if tuple(index for index, _rgb in colors) != VERIFIED_IDS:
+        raise ValueError("A complete reviewed BABC key set is required.")
+    if any(type(index) is not int or type(rgb) is not tuple or len(rgb) != 3
+           or any(type(value) is not int or not 0 <= value <= 255 for value in rgb)
+           for index, rgb in colors):
+        raise ValueError("Invalid BABC RGB value.")
     reports = []
     for offset in range(0, len(colors), 15):
         payload = []
@@ -118,9 +86,8 @@ def stream_frame_reports(colors, allow_applied=False):
 
 def find_device(sys_root=Path("/sys")):
     if ((sys_root / "class/dmi/id/product_name").read_text().strip() != "Alienware x17 R1"
-            or (sys_root / "class/dmi/id/bios_version").read_text().strip() != "1.27.0"
-            or os.uname().release != "7.0.0-38-generic"):
-        raise RuntimeError("Machine/BIOS/kernel differs from the reviewed trial.")
+            or (sys_root / "class/dmi/id/bios_version").read_text().strip() != "1.27.0"):
+        raise RuntimeError("Machine/BIOS differs from the reviewed hardware.")
     candidates = []
     for node in (sys_root / "class/hidraw").iterdir():
         if not re.fullmatch(r"hidraw[0-9]+", node.name):
@@ -198,54 +165,11 @@ class KeyboardPort:
             self.fd = None
 
 
-def photo_trial(port, sleep=time.sleep, emit=lambda event: None, monotonic=time.monotonic):
-    return _photo_trial(port, CANDIDATE_IDS, PHOTO_FRAMES, CYAN_FRAME,
-                        "babc-keyboard-photo-map", sleep, emit, monotonic)
-
-
-def high_photo_trial(port, sleep=time.sleep, emit=lambda event: None,
-                     monotonic=time.monotonic):
-    return _photo_trial(port, HIGH_CANDIDATE_IDS, HIGH_PHOTO_FRAMES, FULL_CYAN_FRAME,
-                        "babc-keyboard-high-id-photo-map", sleep, emit, monotonic)
-
-
-def unique_color_trial(port, sleep=time.sleep, emit=lambda event: None,
-                       monotonic=time.monotonic):
-    return _photo_trial(port, RECOVERY_IDS, (UNIQUE_FRAME,), FULL_CYAN_FRAME,
-                        "babc-keyboard-136-unique-colors", sleep, emit, monotonic)
-
-
-def unique_color_no_recovery_trial(port, emit=lambda event: None,
-                                   monotonic=time.monotonic):
-    result = dict(operation="babc-keyboard-136-unique-colors-no-recovery",
-                  candidate_ids=list(RECOVERY_IDS), color_verified=False,
-                  recovery_requested=False, final_cyan_sent=False, phases=[], error="")
-    try:
-        try:
-            emit(dict(event="photo-frame-attempt", frame=1, hold_seconds=None))
-        except OSError:
-            pass
-        result["phases"].append(dict(
-            frame=1,
-            ack=port.set_frame(UNIQUE_FRAME, monotonic() + 3),
-        ))
-    except (Exception, KeyboardInterrupt) as exc:
-        result["error"] = str(exc) or type(exc).__name__
-    return result
-
-
 def _read_applied_colors(stream):
     raw = stream.read(16385)
     if len(raw) > 16384:
         raise ValueError("LED payload is too large.")
-    def object_pairs(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("Duplicate LED payload key.")
-            result[key] = value
-        return result
-    data = json.loads(raw, object_pairs_hook=object_pairs)
+    data = json.loads(raw, object_pairs_hook=unique_json_pairs)
     if set(data) != {"colors"} or type(data["colors"]) is not list:
         raise ValueError("Invalid LED payload schema.")
     colors = tuple((item[0], tuple(item[1:])) for item in data["colors"]
@@ -267,32 +191,19 @@ def apply_frame(port, colors, monotonic=time.monotonic):
     return result
 
 
-def stream_frames(port, stream=sys.stdin, monotonic=time.monotonic):
+def stream_frames(port, stream=sys.stdin, monotonic=time.monotonic, emit=lambda _event: None):
     result = dict(operation="babc-keyboard-stream-frames", frame_count=0, error="")
     try:
         if hasattr(port, "init_stream"):
             port.init_stream(monotonic() + 5.0)
+        emit({"event": "ready", "stream": "keyboard"})
 
         while True:
-            line = stream.readline()
-            if not line:
+            line = read_latest_stream_line(
+                stream, MAX_STREAM_LINE_BYTES, "Keyboard LED stream frame is too large."
+            )
+            if line is None:
                 break
-            line = line.strip()
-            if not line:
-                continue
-            if line in ("STOP", "QUIT", "EXIT"):
-                break
-            if hasattr(stream, "fileno"):
-                try:
-                    while select.select([stream], [], [], 0.0)[0]:
-                        next_line = stream.readline()
-                        if not next_line:
-                            break
-                        line = next_line.strip()
-                        if line in ("STOP", "QUIT", "EXIT"):
-                            return result
-                except (OSError, ValueError):
-                    pass
             try:
                 data = json.loads(line)
                 if not isinstance(data, dict) or "colors" not in data:
@@ -300,53 +211,21 @@ def stream_frames(port, stream=sys.stdin, monotonic=time.monotonic):
                 raw_colors = data["colors"]
                 colors = tuple((item[0], tuple(item[1:])) for item in raw_colors
                                if type(item) is list and len(item) == 4)
-                if len(colors) == len(raw_colors) and len(colors) == len(VERIFIED_IDS):
-                    port.set_stream_frame(colors, monotonic() + 5.0, allow_applied=True)
-                    result["frame_count"] += 1
-            except Exception:
-                pass
+                if len(colors) != len(raw_colors) or len(colors) != len(VERIFIED_IDS):
+                    continue
+                color_reports(colors, allow_applied=True)
+            except (ValueError, TypeError, KeyError):
+                continue
+            port.set_stream_frame(colors, monotonic() + 5.0, allow_applied=True)
+            result["frame_count"] += 1
     except (Exception, KeyboardInterrupt) as exc:
         result["error"] = str(exc) or type(exc).__name__
-    return result
-
-
-def _photo_trial(port, candidate_ids, frames, final_frame, operation,
-                 sleep, emit, monotonic):
-    result = dict(operation=operation, candidate_ids=list(candidate_ids),
-                  frame_hold_seconds=HOLD_SECONDS, color_verified=False,
-                  final_cyan_sent=False, phases=[], error="")
-    try:
-        for frame_number, colors in enumerate(frames, 1):
-            try:
-                emit(dict(event="photo-frame-attempt", frame=frame_number,
-                          hold_seconds=HOLD_SECONDS))
-            except OSError:
-                pass
-            result["phases"].append(dict(
-                frame=frame_number,
-                ack=port.set_frame(colors, monotonic() + 3),
-            ))
-            sleep(HOLD_SECONDS)
-    except (Exception, KeyboardInterrupt) as exc:
-        result["error"] = str(exc) or type(exc).__name__
-    finally:
-        try:
-            emit(dict(event="cyan-final-attempt", rgb=CYAN))
-        except OSError:
-            pass
-        try:
-            result["cyan_ack"] = port.set_frame(final_frame, monotonic() + 3)
-            result["final_cyan_sent"] = True
-        except (Exception, KeyboardInterrupt) as exc:
-            result["error"] += f" Cyan final failed: {exc}"
     return result
 
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
-    if os.geteuid() != 0 or args not in (
-            ["check"], [COMMAND], [HIGH_COMMAND], [UNIQUE_COMMAND],
-            [UNIQUE_NO_RECOVERY_COMMAND], [APPLY_COMMAND], [STREAM_COMMAND]):
+    if os.geteuid() != 0 or args not in (["check"], [APPLY_COMMAND], [STREAM_COMMAND]):
         return 64
     lock = None
     port = None
@@ -363,30 +242,14 @@ def main(argv=None):
                           mapping_verified=False)
         else:
             def interrupted(_number, _frame):
-                if args in ([UNIQUE_NO_RECOVERY_COMMAND], [APPLY_COMMAND], [STREAM_COMMAND]):
-                    raise RuntimeError("Interrupted; automatic recovery was not requested.")
-                raise RuntimeError("Interrupted; attempting cyan final frame.")
-
-            def emit(event):
-                if event["event"] == "cyan-final-attempt":
-                    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-                        signal.signal(number, signal.SIG_IGN)
-                print(json.dumps(event), flush=True)
+                raise RuntimeError("Interrupted; automatic recovery was not requested.")
 
             for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
                 signal.signal(number, interrupted)
             if args == [APPLY_COMMAND]:
                 result = apply_frame(port, colors)
-            elif args == [STREAM_COMMAND]:
-                result = stream_frames(port, sys.stdin)
-            elif args == [UNIQUE_NO_RECOVERY_COMMAND]:
-                result = unique_color_no_recovery_trial(port, emit=emit)
-            elif args == [UNIQUE_COMMAND]:
-                result = unique_color_trial(port, emit=emit)
-            elif args == [HIGH_COMMAND]:
-                result = high_photo_trial(port, emit=emit)
             else:
-                result = photo_trial(port, emit=emit)
+                result = stream_frames(port, sys.stdin, emit=lambda event: print(json.dumps(event), flush=True))
             result["transport"] = "api5-feature-report"
         print(json.dumps(result), flush=True)
         return 1 if result.get("error") else 0

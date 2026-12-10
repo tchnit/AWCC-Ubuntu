@@ -1,7 +1,23 @@
-# Project status — verified 2026-10-28
+# Project status — current snapshot updated 2026-11-05
 
 AI handoff for the current LED evidence and safety boundary:
 `docs/AI_HANDOFF_LED_2026-10-30.md`.
+
+## Current machine state — 2026-11-05
+
+- Production fan control remains closed: `fan-control-verified.json` is absent;
+  `fan_deployment_reason()` remains the controlling guard. Historical fan reports
+  below are evidence, not a current production-safety certification.
+- The BABC keyboard map has physical photograph evidence for 84 independently
+  illuminated keys. Space has no independent LED and remains unmapped.
+- Chassis mapping is Logo `1`, Power `0`, and exactly ten Stadium zones `10..19`.
+- Installed LED helpers were hash-matched to source on 2026-11-05 after their
+  separate approved installation; this is installation evidence, not a hardware
+  LED-write validation.
+- The current required no-write suite passed **650/650** in **46.439s**.
+
+The dated sections below are historical records. They must not be read as a
+claim about the present installation without a new read-only check.
 
 ## Native API-v4 Hardware Sequencer & Rainbow Wave for Stadium — 2026-10-31
 

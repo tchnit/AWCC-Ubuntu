@@ -10,42 +10,8 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
 from .discovery import ALIENWARE_PLATFORM_PROFILE_PROVIDERS, find_platform_profile
-from .profile_recovery import (
-    PLATFORM_TO_DAEMON, DAEMON_TO_PLATFORM, VERIFICATION_DELAYS,
-)
+from .profile_recovery import DAEMON_TO_PLATFORM, PLATFORM_TO_DAEMON
 from .privileged import ProfileClient
-
-
-# The x17 R1 test machine accepted power-saver initially, then reverted to
-# balanced after roughly 1.2 seconds.  An immediate read-back is therefore not
-# evidence that a profile is stable.  These are incremental delays and cover a
-# two-second observation window without blocking the GTK thread.
-
-
-def profile_observations_are_stable(target: str, observed: tuple[str, ...]) -> bool:
-    """Only accept a request when every timed read-back matches the target."""
-
-    return bool(observed) and all(value == target for value in observed)
-
-
-def profile_routes_are_stable(
-    daemon_target: str,
-    platform_target: str,
-    daemon_observed: tuple[str, ...],
-    platform_observed: tuple[str | None, ...],
-) -> bool:
-    """Require PPD and the actual Alienware platform-profile to agree.
-
-    A successful D-Bus request alone does not establish that the Alienware
-    driver accepted the corresponding platform profile.
-    """
-
-    return (
-        len(daemon_observed) == len(VERIFICATION_DELAYS)
-        and len(platform_observed) == len(VERIFICATION_DELAYS)
-        and profile_observations_are_stable(daemon_target, daemon_observed)
-        and all(value == platform_target for value in platform_observed)
-    )
 
 
 def _read_alienware_platform_profile() -> str | None:
@@ -97,12 +63,7 @@ class PowerProfileResult:
 class PowerProfilesClient:
     """Read-only D-Bus state; the profile helper owns complete PPD transactions."""
 
-    def __init__(
-        self,
-        platform_profile_reader: Callable[[], str | None] = _read_alienware_platform_profile,
-    ) -> None:
-        if platform_profile_reader is not _read_alienware_platform_profile:
-            raise ValueError("PPD verification now belongs to the privileged helper; client-side fault injection is unsupported.")
+    def __init__(self) -> None:
         self._writer = ProfileClient()
         self.proxy: Gio.DBusProxy | None = None
         try:

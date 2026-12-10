@@ -256,3 +256,114 @@ def build_pulse_packets(
         encode_action(Api4EffectType.PULSE, color, tempo=tempo, phase=phase),
     )
     return build_volatile_session_packets(zone, actions, loop=True)
+
+
+def build_zone_actions(
+    zone: int | str | Sequence[int],
+    effect: str,
+    color: Sequence[int] = (255, 255, 255),
+    color_b: Sequence[int] = (0, 0, 255),
+    tempo: int = 100,
+    phase: int = 7,
+) -> Tuple[Tuple[int, Tuple[bytes, ...]], ...]:
+    """Build per-zone API-v4 action tuples without session header/footer."""
+    if zone == "stadium":
+        zones = tuple(range(10, 20))
+    elif isinstance(zone, int):
+        zones = (validate_zone(zone),)
+    elif isinstance(zone, (tuple, list)):
+        zones = tuple(validate_zone(z) for z in zone)
+    else:
+        raise ValueError(f"Invalid zone specification {zone!r}.")
+    if not zones or len(zones) != len(set(zones)):
+        raise ValueError("Zone list must be non-empty and contain unique verified zones.")
+
+    if effect == "breathing":
+        act = (
+            encode_action(Api4EffectType.BREATHE, color, tempo=tempo, phase=phase),
+            encode_action(Api4EffectType.BREATHE, (0, 0, 0), tempo=tempo, phase=phase),
+        )
+        return tuple((z, act) for z in zones)
+    if effect == "morph":
+        act = (
+            encode_action(Api4EffectType.MORPH, color, tempo=tempo, phase=phase),
+            encode_action(Api4EffectType.MORPH, color_b, tempo=tempo, phase=phase),
+        )
+        return tuple((z, act) for z in zones)
+    if effect == "spectrum":
+        act = tuple(
+            encode_action(Api4EffectType.MORPH, c, tempo=tempo, phase=phase)
+            for c in ((255, 0, 0), (0, 255, 0), (0, 0, 255))
+        )
+        return tuple((z, act) for z in zones)
+    if effect == "pulse":
+        act = (encode_action(Api4EffectType.PULSE, color, tempo=tempo, phase=phase),)
+        return tuple((z, act) for z in zones)
+    if effect == "rainbow":
+        if len(zones) > 1:
+            n = len(zones)
+            result = []
+            for idx, z in enumerate(zones):
+                pos = (idx * 256 // n) & 255
+                result.append((z, (
+                    encode_action(Api4EffectType.MORPH, wheel_rgb(pos), tempo=tempo, phase=phase),
+                    encode_action(Api4EffectType.MORPH, wheel_rgb((pos + 85) & 255), tempo=tempo, phase=phase),
+                    encode_action(Api4EffectType.MORPH, wheel_rgb((pos + 170) & 255), tempo=tempo, phase=phase),
+                )))
+            return tuple(result)
+        act = (
+            encode_action(Api4EffectType.MORPH, (255, 0, 0), tempo=tempo, phase=phase),
+            encode_action(Api4EffectType.MORPH, (0, 255, 0), tempo=tempo, phase=phase),
+            encode_action(Api4EffectType.MORPH, (0, 0, 255), tempo=tempo, phase=phase),
+        )
+        return ((zones[0], act),)
+    raise ValueError(f"Unsupported chassis effect: {effect!r}")
+
+
+def build_composite_session_packets(
+    effects: Sequence[dict],
+    static_colors: Sequence[Tuple[int, Sequence[int]]] = (),
+    loop: bool = True,
+) -> Tuple[bytes, ...]:
+    """Assemble one volatile 0xFFFF session combining multiple zone effects and static zones."""
+    if not effects:
+        raise ValueError("Composite session requires at least one effect entry.")
+
+    seen_zones: set[int] = set()
+    zone_actions: list[Tuple[int, Tuple[bytes, ...]]] = []
+    for entry in effects:
+        pairs = build_zone_actions(
+            entry["zone"],
+            entry["effect"],
+            color=entry.get("color", (255, 255, 255)),
+            color_b=entry.get("color_b", (0, 0, 255)),
+            tempo=entry.get("tempo", 100),
+        )
+        for z, actions in pairs:
+            if z in seen_zones:
+                raise ValueError(f"Duplicate zone {z} in composite session.")
+            seen_zones.add(z)
+            zone_actions.append((z, actions))
+
+    color_groups: dict[Tuple[int, int, int], list[int]] = {}
+    for z, rgb in static_colors:
+        valid_z = validate_zone(z)
+        if valid_z in seen_zones:
+            raise ValueError(f"Duplicate zone {valid_z} in static_colors.")
+        seen_zones.add(valid_z)
+        valid_rgb = validate_rgb(rgb)
+        color_groups.setdefault(valid_rgb, []).append(valid_z)
+
+    loop_flag = 1 if loop else 0
+    reports = [
+        pad34((0, 3, 0x21, 0, 4, *VOLATILE_SLOT)),
+        pad34((0, 3, 0x21, 0, 1, *VOLATILE_SLOT)),
+    ]
+    for (r, g, b), zones in color_groups.items():
+        count = len(zones)
+        reports.append(pad34((0, 3, 0x27, r, g, b, (count >> 8) & 0xFF, count & 0xFF, *zones)))
+    for valid_zone, actions in zone_actions:
+        reports.append(pad34((0, 3, 0x23, 1, 0, loop_flag, valid_zone)))
+        reports.append(pad34((0, 3, 0x24, *b"".join(actions))))
+    reports.append(pad34((0, 3, 0x21, 0, 3, *VOLATILE_SLOT)))
+    return tuple(reports)

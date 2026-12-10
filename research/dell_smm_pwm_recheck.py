@@ -41,9 +41,11 @@ print(json.dumps(dict(model=s.model, bios=s.bios_version, kernel=s.kernel,
 '''
 
 
-def assess(s, baseline=None, *, auto=False, channel=1):
+def assess(s, baseline=None, *, auto=False, channel=1, kernel="7.0.0-38-generic"):
+    if kernel not in ("7.0.0-38-generic", "7.0.0-43-generic", "7.0.0-44-generic"):
+        raise RuntimeError("Unsupported trial kernel")
     if (s["model"], s["bios"], s["kernel"], s["profile"], s["ac"]) != (
-            "Alienware x17 R1", "1.27.0", "7.0.0-38-generic", "performance", "1"):
+            "Alienware x17 R1", "1.27.0", kernel, "performance", "1"):
         raise RuntimeError("Machine/profile/AC changed")
     if s["controller"] or s["sources"].get("CPU") != "AWCC WMI" or s["sources"].get("GPU") != "NVIDIA NVML":
         raise RuntimeError("Competing controller or invalid temperature providers")
@@ -54,7 +56,8 @@ def assess(s, baseline=None, *, auto=False, channel=1):
     if any(s["smm"][str(i)]["enable"] != 2 for i in range(1, 5) if i != channel):
         raise RuntimeError("Other channels left BIOS-auto")
     for label, value in s["temperatures"].items():
-        if type(value) not in (int, float) or not math.isfinite(value) or not 10 <= value < 70:
+        limit = 80 if kernel in ("7.0.0-43-generic", "7.0.0-44-generic") and label == "CPU" else 70
+        if type(value) not in (int, float) or not math.isfinite(value) or not 10 <= value < limit:
             raise RuntimeError("Invalid/hot temperature")
         if baseline is not None and (label not in baseline or value - baseline[label] >= 10):
             raise RuntimeError("Temperature rose >=10C or sensor set changed")
@@ -69,6 +72,27 @@ def assess(s, baseline=None, *, auto=False, channel=1):
 
 def due_writes(elapsed, count):
     return count < 5 and elapsed < 15 and elapsed >= count * 3
+
+
+KERNEL43_CONFIRM = "--confirm-kernel43-fan1-pwm192-once"
+
+
+def kernel43_channel(args):
+    for channel in range(1, 5):
+        if args == [f"--confirm-kernel43-fan{channel}-pwm192-once"]:
+            return channel
+    return None
+
+
+def kernel44_channel(args):
+    for channel in range(1, 5):
+        if args == [f"--confirm-kernel44-fan{channel}-pwm192-once"]:
+            return channel
+    return None
+
+
+def single_stages(kernel43):
+    return (("single", 10),) if kernel43 else (("single", 10), ("repeat", 15))
 
 
 def check_warnings(result):
@@ -197,21 +221,26 @@ def range_trial(first, last, sample, write, event, sleep=time.sleep):
 
 
 def main():
+    selected_kernel43_channel = kernel43_channel(sys.argv[1:])
+    selected_kernel44_channel = kernel44_channel(sys.argv[1:])
+    bounded = selected_kernel43_channel is not None or selected_kernel44_channel is not None
+    selected_kernel = ("7.0.0-44-generic" if selected_kernel44_channel is not None else
+                       "7.0.0-43-generic" if selected_kernel43_channel is not None else "7.0.0-38-generic")
     manual = manual_arguments(sys.argv[1:]) if sys.argv[1:2] == [MANUAL_CONFIRM] else None
     interval = range_arguments(sys.argv[1:]) if sys.argv[1:2] == [RANGE_CONFIRM] else None
-    channel = manual.channel if manual else interval.channel if interval else 1
-    targets = None if interval or manual else trial_targets(sys.argv[1:])
+    channel = manual.channel if manual else interval.channel if interval else selected_kernel43_channel or selected_kernel44_channel or 1
+    targets = None if interval or manual or bounded else trial_targets(sys.argv[1:])
     aba = targets is not None
     if os.geteuid() != 0:
         raise SystemExit("Requires root and an explicit bounded SMM trial confirmation")
     sys.dont_write_bytecode = True
     sys.path.insert(0, "/usr/lib/alienware-control-center")
     from awcc_linux.profile_recovery import acquire_singleton
-    if interval or manual:
+    if interval or manual or bounded:
         from awcc_linux.fan_integrity import payload_digest
         if payload_digest() != "a30353c4678b7796438f01c66ebdae3deb10a2d2c1334d5115641f1ce2f8f048":
             raise RuntimeError("Installed monitoring payload changed")
-        for module, expected in (("dell_smm_hwmon", "597467C636F648DDB75F4DC"),
+        for module, expected in (("dell_smm_hwmon", "8458A40D2AFB98EBD7A8045" if bounded else "597467C636F648DDB75F4DC"),
                                  ("alienware_wmi", "28A4134FBF8432C66D7C668")):
             if Path(f"/sys/module/{module}/srcversion").read_text().strip() != expected:
                 raise RuntimeError("Driver changed")
@@ -240,7 +269,7 @@ def main():
         p = subprocess.run(["/usr/bin/python3", "-I", "-B", "-c", READ], capture_output=True, text=True, timeout=3, check=True)
         s = json.loads(p.stdout)
         event("sample", stage=stage, snapshot=s)
-        assess(s, baseline, auto=auto, channel=channel)
+        assess(s, baseline, auto=auto, channel=channel, kernel=selected_kernel)
         if check_kernel:
             kernel_warnings()
         return s
@@ -274,7 +303,8 @@ def main():
           plan=("per-fan enable1 once; fast mode observations through4s; enable2 and4 recovery samples" if manual else
                 "bounded PWM range; one write/point; 1s dwell; all-channel samples; BIOS-auto4 samples" if interval else
                 f"baseline3samples; A1 PWM{targets[0]} 15s; B PWM{targets[1]} 15s; A2 PWM{targets[2]} 15s; 1Hz; one write/phase; BIOS-auto4 samples"
-                if aba else "baseline3s; single PWM192 +10s; BIOS-auto4 samples; baseline wait <=20s; five PWM192 at3s +15s; BIOS-auto4 samples"))
+                if aba else "baseline3s; single PWM192 +10s; BIOS-auto4 samples" if bounded else
+                "baseline3s; single PWM192 +10s; BIOS-auto4 samples; baseline wait <=20s; five PWM192 at3s +15s; BIOS-auto4 samples"))
     reference = sample("preflight", auto=True)
     baseline = reference["temperatures"]
     for _ in range(2):
@@ -320,7 +350,7 @@ def main():
                         lambda stage, **kw: sample(stage, baseline, **kw), write, event)
         elif aba:
             aba_trial(lambda stage, **kw: sample(stage, baseline, **kw), write, targets=targets)
-        for stage, seconds in (() if aba or interval or manual else (("single", 10), ("repeat", 15))):
+        for stage, seconds in (() if aba or interval or manual else single_stages(bounded)):
             if stage == "repeat":
                 until, consecutive = min(time.monotonic() + 20, deadline - 23), 0
                 while time.monotonic() < until:

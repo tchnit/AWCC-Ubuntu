@@ -72,6 +72,26 @@ class NvidiaTelemetryReaderTests(unittest.TestCase):
         reader.read_gpu_metrics()
         self.assertEqual(run.call_count, 2)
 
+    def test_slow_nvidia_smi_query_caches_from_completion_time(self):
+        now = [100.0]
+
+        def slow_run(*_args, **_kwargs):
+            now[0] += 0.25  # Query itself took longer than 0.1s TTL
+            return subprocess.CompletedProcess([], 0, "52.0, 1500, 40, 2100\n", "")
+
+        run = Mock(side_effect=slow_run)
+        which = Mock(return_value="/usr/bin/nvidia-smi")
+        reader = NvidiaTelemetryReader(run=run, which=which, clock=lambda: now[0], cache_ttl=0.1)
+
+        reader.read_temperatures()
+        self.assertEqual(run.call_count, 1)
+
+        # Immediately reading GPU metrics on the same tick (0.01s later) must hit cache
+        now[0] += 0.01
+        freq, pct, maximum = reader.read_gpu_metrics()
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual((freq, pct, maximum), (1500.0, 40.0, 2100.0))
+
     def test_missing_nvidia_smi_returns_empty_sample(self):
         run = Mock()
         which = Mock(return_value=None)

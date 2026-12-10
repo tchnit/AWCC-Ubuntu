@@ -78,6 +78,7 @@ class ProfileController:
         self.daemon_runner = daemon_runner or (subprocess.run if sys_root == Path("/sys") else None)
         self.lock_path = lock_path if lock_path is not None else (SINGLETON if sys_root == Path("/sys") else None)
         self.runtime_root = runtime_root
+        self._in_ppd_recovery = False
 
     def _assert_no_controller(self) -> None:
         from .backend import HardwareBackend
@@ -103,7 +104,7 @@ class ProfileController:
 
     def _validate_custom(self) -> None:
         from .backend import HardwareBackend
-        state = HardwareBackend(self.sys_root).snapshot()
+        state = HardwareBackend(self.sys_root, self.runtime_root).snapshot()
         temps = {t.label: t.celsius for t in state.temperatures}
         ac = list((self.sys_root / "class/power_supply").glob("AC*/online"))
         if not {"CPU", "GPU"} <= temps.keys() or max(temps.values()) > 50:
@@ -224,11 +225,16 @@ class ProfileController:
             try:
                 if previous in HELPER_BASELINES:
                     if daemon_profile(self.daemon_runner) != previous_daemon:
-                        cpu_restored, _ = restore_daemon(previous_daemon, DAEMON_TO_PLATFORM[previous_daemon],
-                                                         reader, self.daemon_runner, self.sleeper)
+                        # Platform stays on the failed/helper profile until _set_profile_locked restores it.
+                        cpu_restored, _ = restore_daemon(previous_daemon, previous_daemon,
+                                                         lambda: previous_daemon, self.daemon_runner, self.sleeper)
                         if not cpu_restored:
                             raise ProfileControlError("Không xác minh được phục hồi CPU power policy ban đầu.")
-                    restored = self._set_profile_locked(previous, (0, .75, 2)).persistent
+                    self._in_ppd_recovery = True
+                    try:
+                        restored = self._set_profile_locked(previous, (0, .75, 2)).persistent
+                    finally:
+                        self._in_ppd_recovery = False
                     stable, _ = verify_routes(previous_daemon, previous, reader, self.daemon_runner, self.sleeper)
                     restored = restored and stable
                 else:
@@ -255,21 +261,22 @@ class ProfileController:
         # Normal profile recovery goes through PPD if PPD is available. In
         # particular, Performance must never be restored via unverified sysfs.
         previous_daemon = None
-        if self.daemon_runner is not None and previous in PLATFORM_TO_DAEMON:
-            try:
-                previous_daemon = daemon_profile(self.daemon_runner)
-            except ProfileControlError:
-                raise
-            except (OSError, RuntimeError, subprocess.TimeoutExpired):
-                previous_daemon = None
-            if previous_daemon is not None and previous_daemon != PLATFORM_TO_DAEMON[previous]:
-                raise ProfileControlError("PPD và profile hiện tại không đồng nhất.")
-        if previous_daemon is None:
-            previous_blocked = profile_block_reason(
-                _read_optional(dmi / "product_name"), _read_optional(dmi / "bios_version"), previous,
-            )
-            if previous_blocked:
-                raise ProfileControlError("Không có đường khôi phục profile ban đầu đã xác minh.")
+        if not self._in_ppd_recovery:
+            if self.daemon_runner is not None and previous in PLATFORM_TO_DAEMON:
+                try:
+                    previous_daemon = daemon_profile(self.daemon_runner)
+                except ProfileControlError:
+                    raise
+                except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                    previous_daemon = None
+                if previous_daemon is not None and previous_daemon != PLATFORM_TO_DAEMON[previous]:
+                    raise ProfileControlError("PPD và profile hiện tại không đồng nhất.")
+            if previous_daemon is None:
+                previous_blocked = profile_block_reason(
+                    _read_optional(dmi / "product_name"), _read_optional(dmi / "bios_version"), previous,
+                )
+                if previous_blocked:
+                    raise ProfileControlError("Không có đường khôi phục profile ban đầu đã xác minh.")
         observed: list[str] = []
         try:
             self._assert_no_controller()
@@ -293,6 +300,8 @@ class ProfileController:
                     previous_daemon, previous, lambda: _read_optional(profile_path),
                     self.daemon_runner, self.sleeper,
                 )
+            elif self._in_ppd_recovery:
+                error += " Phục hồi profile thất bại; không ghi profile trung gian qua sysfs."
             else:
                 recovery_target = previous
                 if previous == "custom":

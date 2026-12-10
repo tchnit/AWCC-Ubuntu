@@ -13,6 +13,82 @@ spec.loader.exec_module(runner)
 
 
 class SmmRecheckPolicyTests(unittest.TestCase):
+    def test_kernel44_tokens_and_guards_are_separate_and_fail_closed(self):
+        for channel in range(1, 5):
+            token = f"--confirm-kernel44-fan{channel}-pwm192-once"
+            self.assertEqual(runner.kernel44_channel([token]), channel)
+            self.assertIsNone(runner.kernel43_channel([token]))
+            self.assertIsNone(runner.kernel44_channel([token, "extra"]))
+            with patch.object(runner.sys, "argv", ["trial", token]), \
+                    patch.object(runner.os, "geteuid", return_value=1000), \
+                    self.assertRaisesRegex(SystemExit, "Requires root"):
+                runner.main()
+        for args in ([], ["--confirm-kernel44-fan0-pwm192-once"],
+                     ["--confirm-kernel44-fan5-pwm192-once"], [runner.KERNEL43_CONFIRM]):
+            self.assertIsNone(runner.kernel44_channel(args))
+        s = self.baseline()
+        s["kernel"] = "7.0.0-44-generic"
+        runner.assess(s, kernel="7.0.0-44-generic", auto=True)
+        with self.assertRaises(RuntimeError):
+            runner.assess(s, kernel="7.0.0-43-generic")
+        s["temperatures"]["CPU"] = 79.9
+        runner.assess(s, kernel="7.0.0-44-generic")
+        s["temperatures"]["CPU"] = 80
+        with self.assertRaises(RuntimeError):
+            runner.assess(s, kernel="7.0.0-44-generic")
+        s["temperatures"].update(CPU=75, GPU=70)
+        with self.assertRaises(RuntimeError):
+            runner.assess(s, kernel="7.0.0-44-generic")
+        s["temperatures"].update(CPU=70, GPU=42)
+        with self.assertRaises(RuntimeError):
+            runner.assess(s, baseline={"CPU": 60, "GPU": 42}, kernel="7.0.0-44-generic")
+
+    def test_kernel43_channel_requires_one_exact_confirmation(self):
+        self.assertEqual(runner.kernel43_channel([runner.KERNEL43_CONFIRM]), 1)
+        for channel in range(1, 5):
+            token = f"--confirm-kernel43-fan{channel}-pwm192-once"
+            self.assertEqual(runner.kernel43_channel([token]), channel)
+            self.assertIsNone(runner.kernel43_channel([token, "extra"]))
+        for args in ([], ["--confirm-kernel43-fan0-pwm192-once"],
+                     ["--confirm-kernel43-fan5-pwm192-once"], ["--channel", "2"]):
+            self.assertIsNone(runner.kernel43_channel(args))
+
+    def test_kernel43_cpu_limit_does_not_change_other_sensor_or_legacy_limits(self):
+        s = self.baseline()
+        s["kernel"] = "7.0.0-43-generic"
+        s["temperatures"]["CPU"] = 79.9
+        runner.assess(s, kernel="7.0.0-43-generic")
+        s["temperatures"]["CPU"] = 80
+        with self.assertRaises(RuntimeError):
+            runner.assess(s, kernel="7.0.0-43-generic")
+        s["temperatures"].update(CPU=75, GPU=70)
+        with self.assertRaises(RuntimeError):
+            runner.assess(s, kernel="7.0.0-43-generic")
+        s["kernel"] = "7.0.0-38-generic"
+        s["temperatures"].update(CPU=70, GPU=42)
+        with self.assertRaises(RuntimeError):
+            runner.assess(s)
+
+    def test_kernel43_trial_is_exactly_one_single_phase_and_not_a_legacy_token(self):
+        self.assertEqual(runner.single_stages(True), (("single", 10),))
+        self.assertEqual(runner.single_stages(False), (("single", 10), ("repeat", 15)))
+        with self.assertRaises(SystemExit):
+            runner.trial_targets([runner.KERNEL43_CONFIRM, "extra"])
+        s = self.baseline()
+        s["kernel"] = "7.0.0-43-generic"
+        with self.assertRaises(RuntimeError):
+            runner.assess(s)
+        runner.assess(s, kernel="7.0.0-43-generic", auto=True)
+        s["kernel"] = "7.0.0-38-generic"
+        with self.assertRaises(RuntimeError):
+            runner.assess(s, kernel="7.0.0-43-generic")
+        with self.assertRaises(RuntimeError):
+            runner.assess(s, kernel="anything")
+        with patch.object(runner.sys, "argv", ["trial", runner.KERNEL43_CONFIRM]), \
+                patch.object(runner.os, "geteuid", return_value=1000), \
+                self.assertRaisesRegex(SystemExit, "Requires root"):
+            runner.main()
+
     def test_manual_confirmation_allows_only_channel_not_pwm_arguments(self):
         self.assertEqual(runner.manual_arguments([runner.MANUAL_CONFIRM,"--channel","4"]).channel,4)
         with self.assertRaises(ValueError): runner.manual_arguments([])

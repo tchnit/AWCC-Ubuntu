@@ -1,17 +1,27 @@
 from __future__ import annotations
 
 import gi
+from pathlib import Path
 import time
 from datetime import datetime
 from dataclasses import replace
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
+gi.require_version("Gio", "2.0")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
+from .anomaly_monitor import AnomalyMonitor
 from .backend import HardwareBackend
+from .global_shortcut import GlobalShortcut
 from .control_status import ControlStatus, control_status
 from .models import ControlState, SystemSnapshot
+from .power_automation import (
+    AC_PROFILE_OPTIONS,
+    BATTERY_PROFILE_OPTIONS,
+    PowerSourceMonitor,
+    read_ac_online,
+)
 from .power_profiles import PowerProfileResult, PowerProfilesClient
 from .presets import PRESETS, Preset
 from .privileged import ClientResult, ProfileClient
@@ -30,14 +40,33 @@ from .settings import (
 from .telemetry import SnapshotPoller
 from .resource_telemetry import DashboardSnapshot, ResourceMetrics, ResourceReader
 from .nvidia_telemetry import NvidiaTelemetryReader
-from .fan_client import FanClient
 from .max_speed_client import MaxSpeedClient
-from .fan_experimental import allowed_raw, valid_experimental_raw
-from .history_chart import ResourceMonitor, TimeSeriesChart
+from .history_chart import ResourceMonitor
 from .gauges import GaugePanel
 from .led_page import LedPage
 from .led_draft import LedDraftStore
 from .telemetry_history import HISTORY_CLOCK
+from .tray import TrayIndicator
+from .ui_fans import FanRow, _HoldProgressRing, build_fans_page
+from .ui_modes import ActionFlowBox, build_modes_page
+from .ui_overview import MetricCard, build_overview_page
+from .ui_settings import build_settings_page
+
+PERFORMANCE_SHORTCUT_KEYS = (Gdk.KEY_F17, Gdk.KEY_Launch8)
+APP_ICON_NAME = "io.github.awcclinux.ControlCenter"
+EMBLEM_ICON_NAME = "alienware-emblem-symbolic"
+_ICONS_DIR = Path(__file__).resolve().with_name("icons")
+
+
+def register_app_icons(display: Gdk.Display | None) -> None:
+    """Register bundled Alienware app/emblem icons on the active GTK icon theme."""
+    if display is None or not _ICONS_DIR.is_dir():
+        return
+    theme = Gtk.IconTheme.get_for_display(display)
+    icon_path = str(_ICONS_DIR)
+    if icon_path not in (theme.get_search_path() or ()):
+        theme.add_search_path(icon_path)
+
 
 
 PROFILE_LABELS = {
@@ -93,73 +122,8 @@ def scroll_restore_target(
     return min(max(value, 0.0), maximum)
 
 
-class MetricCard(Gtk.Box):
-    def __init__(self, title: str, value: str = "—", subtitle: str = "") -> None:
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self.add_css_class("metric-card")
-        self.title_label = Gtk.Label(label=title, xalign=0)
-        self.title_label.add_css_class("metric-title")
-        self.value_label = Gtk.Label(label=value, xalign=0)
-        self.value_label.add_css_class("metric-value")
-        self.value_label.set_wrap(True)
-        self.value_label.set_max_width_chars(12)
-        self.subtitle_label = Gtk.Label(label=subtitle, xalign=0)
-        self.subtitle_label.add_css_class("dim-label")
-        self.subtitle_label.set_wrap(True)
-        self.subtitle_label.set_max_width_chars(22)
-        self.append(self.title_label)
-        self.append(self.value_label)
-        self.append(self.subtitle_label)
 
-    def set_title(self, title: str) -> None:
-        self.title_label.set_text(title)
-
-    def update(self, value: str, subtitle: str = "") -> None:
-        self.value_label.set_text(value)
-        self.subtitle_label.set_text(subtitle)
-
-
-class ActionFlowBox(Gtk.FlowBox):
-    def do_focus(self, direction: Gtk.DirectionType) -> bool:
-        if not self.get_mapped():
-            return False
-        # Use container navigation to skip wrappers and disabled actions.
-        return Gtk.Widget.do_focus(self, direction)
-
-
-class FanRow(Gtk.ListBoxRow):
-    def __init__(self) -> None:
-        super().__init__()
-        self.add_css_class("fan-row")
-        self.set_activatable(False)
-        self.set_focusable(False)
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        body.set_margin_top(10)
-        body.set_margin_bottom(10)
-        body.set_margin_start(16)
-        body.set_margin_end(16)
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        heading.set_hexpand(True)
-        self.title_label = Gtk.Label(xalign=0, wrap=True)
-        self.title_label.add_css_class("heading")
-        self.subtitle_label = Gtk.Label(xalign=0, wrap=True)
-        self.subtitle_label.add_css_class("dim-label")
-        heading.append(self.title_label)
-        heading.append(self.subtitle_label)
-        self.value_label = Gtk.Label(xalign=1)
-        self.value_label.add_css_class("fan-rpm")
-        header.append(heading)
-        header.append(self.value_label)
-        body.append(header)
-        self.controls_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-        body.append(self.controls_box)
-        self.set_child(body)
-
-    def update(self, title: str, subtitle: str, value: str) -> None:
-        self.title_label.set_text(title)
-        self.subtitle_label.set_text(subtitle)
-        self.value_label.set_text(value)
+_UNSET = object()
 
 
 class Dashboard(Gtk.ScrolledWindow):
@@ -175,14 +139,16 @@ class Dashboard(Gtk.ScrolledWindow):
         self.notify = notify
         self.profile_client = ProfileClient()
         self.power_client = PowerProfilesClient()
-        self.fan_client = FanClient(self._fan_changed)
         self.max_speed_client = MaxSpeedClient()
-        self.fan_sliders: dict = {}
-        self.fan_apply: dict = {}
-        self.fan_desired: dict = {}
-        self.fan_desired_labels: dict = {}
-        self.fan_confirmation: Adw.AlertDialog | None = None
-        self._syncing_fan_slider = False
+        self.power_monitor = PowerSourceMonitor()
+        self.anomaly_monitor = AnomalyMonitor()
+        self._pre_stealth_led_snapshot: dict | None = None
+        self.on_desktop_alert = None
+        self.on_tray_update = None
+        self._hold_charge_start: float | None = None
+        self._hold_charge_progress: float = 0.0
+        self._hold_charge_source_id: int | None = None
+        self._suppress_max_speed_click: bool = False
         self.settings_store = settings_store or SettingsStore()
         self.settings = self.settings_store.load()
         self._syncing_preferences = False
@@ -190,12 +156,16 @@ class Dashboard(Gtk.ScrolledWindow):
         self.previous_color_scheme = self.style_manager.get_color_scheme()
         self.color_provider = Gtk.CssProvider()
         display = Gdk.Display.get_default()
+        register_app_icons(display)
         if display is not None:
             Gtk.StyleContext.add_provider_for_display(
                 display, self.color_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
             )
         self.last_snapshot: SystemSnapshot | None = None
         self._last_rendered_profile: str | None = None
+        self._f17_down = False
+        self._f17_return_profile: str | None = None
+        self._f17_read_after = 0.0
         self.pending_preset: str | None = None
         self.refresh_source_id: int | None = None
         self.scroll_restore_source_id: int | None = None
@@ -219,7 +189,6 @@ class Dashboard(Gtk.ScrolledWindow):
         self.snapshot_deadline = float("inf")
         self.set_vexpand(True)
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-
         clamp = Adw.Clamp()
         clamp.set_maximum_size(1120)
         clamp.set_tightening_threshold(760)
@@ -236,7 +205,7 @@ class Dashboard(Gtk.ScrolledWindow):
         hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         self.hero = hero
         hero.add_css_class("dashboard-hero")
-        emblem = Gtk.Image.new_from_icon_name("applications-games-symbolic")
+        emblem = Gtk.Image.new_from_icon_name(EMBLEM_ICON_NAME)
         emblem.set_pixel_size(30)
         emblem.set_valign(Gtk.Align.CENTER)
         emblem.set_accessible_role(Gtk.AccessibleRole.PRESENTATION)
@@ -267,251 +236,10 @@ class Dashboard(Gtk.ScrolledWindow):
         top.append(self.data_status_label)
         content.append(top)
 
-        modes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        self.modes_heading = self._section_title(
-            t("modes.heading", self.settings.language),
-            t("modes.sub", self.settings.language),
-        )
-        modes.append(self.modes_heading)
-        overview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        self.overview_heading = self._section_title(
-            t("overview.resources_heading", self.settings.language),
-            t("overview.resources_sub", self.settings.language),
-        )
-        overview.append(self.overview_heading)
-        self.monitor_gauges = GaugePanel(resource_mode=True)
-        self.monitor_gauges.language = self.settings.language
-        overview.append(self.monitor_gauges)
-        self.history_chart = ResourceMonitor(language=self.settings.language)
-        overview.append(self.history_chart)
-
-        self.metrics = Gtk.FlowBox()
-        self.metrics.set_can_focus(False)
-        self.metrics.set_selection_mode(Gtk.SelectionMode.NONE)
-        self.metrics.set_min_children_per_line(1)
-        self.metrics.set_max_children_per_line(5)
-        self.metrics.set_homogeneous(True)
-        self.metrics.set_column_spacing(8)
-        self.metrics.set_row_spacing(8)
-        self.fans_card = MetricCard(t("overview.card_running_fans", self.settings.language))
-        self.profile_card = MetricCard(t("modes.active_card", self.settings.language))
-        self.profile_card.add_css_class("metric-inline")
-        self.profile_card.set_orientation(Gtk.Orientation.HORIZONTAL)
-        self.profile_card.set_spacing(12)
-        self.profile_card.subtitle_label.set_visible(False)
-        modes.append(self.profile_card)
-        self.cpu_usage_card = MetricCard(t("overview.card_cpu_usage", self.settings.language))
-        self.gpu_usage_card = MetricCard(t("overview.card_gpu_usage", self.settings.language))
-        for card in (self.cpu_usage_card, self.gpu_usage_card):
-            card.add_css_class("metric-dense")
-            card.value_label.set_max_width_chars(18)
-        self.ram_card = MetricCard(t("overview.card_ram", self.settings.language))
-        for card in (self.cpu_usage_card, self.gpu_usage_card, self.ram_card):
-            self.metrics.insert(card, -1)
-        overview.append(self.metrics)
-
-        fan_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        self.fans_heading = self._section_title(
-            t("fans.heading", self.settings.language),
-            t("fans.sub", self.settings.language),
-        )
-        fan_section.append(self.fans_heading)
-        self.max_speed_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self.max_speed_panel.add_css_class("nitro-panel")
-        self.max_speed_button = Gtk.Button()
-        self.max_speed_button.add_css_class("nitro-boost")
-        self.max_speed_button.update_property(
-            [Gtk.AccessibleProperty.LABEL], [t("fans.max_speed_acc_label", self.settings.language)]
-        )
-        boost_face = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
-                             halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-        for text, style in (("⚡︎", "nitro-bolt"), ("BOOST", "nitro-title"), ("MAX SPEED", "nitro-subtitle")):
-            label = Gtk.Label(label=text)
-            label.add_css_class(style)
-            boost_face.append(label)
-        self.max_speed_button.set_child(boost_face)
-        self.max_speed_frame = Gtk.AspectFrame(ratio=1.0, obey_child=False, halign=Gtk.Align.CENTER)
-        self.max_speed_frame.set_child(self.max_speed_button)
-        self.max_speed_panel.append(self.max_speed_frame)
-        self.max_speed_button.set_tooltip_text(t("fans.max_speed_tooltip", self.settings.language))
-        self.max_speed_button.connect("clicked", self._request_max_speed)
-        self.fan_gauges = GaugePanel()
-        self.fan_gauges.language = self.settings.language
-        fan_section.append(self.fan_gauges)
-        fan_section.append(self.max_speed_panel)
-        self.fan_history_chart = TimeSeriesChart(
-            self.history_chart.history, "fans", t("fans.chart_title", self.settings.language), "RPM", ()
-        )
-        self.fan_history_chart.language = self.settings.language
-        self.fan_history_chart.plot.language = self.settings.language
-        fan_section.append(self.fan_history_chart)
-        self.fan_list = Gtk.ListBox()
-        self.fan_list.add_css_class("boxed-list")
-        self.fan_list.set_selection_mode(Gtk.SelectionMode.NONE)
-        self.fan_empty = Gtk.Label(label=t("fans.empty", self.settings.language))
-        self.fan_empty.add_css_class("empty-state")
-        self.fan_list.set_placeholder(self.fan_empty)
-        fan_section.append(self.fan_list)
-        fan_section.append(self.fans_card)
-        self.fan_summary = Gtk.Label(xalign=0, wrap=True)
-        self.fan_summary.add_css_class("dim-label")
-        fan_section.append(self.fan_summary)
-        self.fan_controls_toggle = Gtk.CheckButton(label=t("fans.advanced_toggle", self.settings.language))
-        self.fan_controls_toggle.connect("toggled", lambda *_: self._fan_changed())
-        fan_section.append(self.fan_controls_toggle)
-
-        fan_controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        fan_controls.add_css_class("session-panel")
-        self.session_panel = fan_controls
-        session_title = Gtk.Label(label=t("fans.session_title", self.settings.language), xalign=0)
-        session_title.add_css_class("heading")
-        self.session_title_label = session_title
-        fan_controls.append(session_title)
-        self.fan_experimental_toggle = Gtk.CheckButton()
-        self.fan_experimental_label = Gtk.Label(
-            label=t("fans.experimental_toggle", self.settings.language), xalign=0, wrap=True
-        )
-        self.fan_experimental_toggle.set_child(self.fan_experimental_label)
-        self.fan_experimental_toggle.update_property(
-            [Gtk.AccessibleProperty.LABEL],
-            [t("fans.experimental_toggle", self.settings.language)],
-        )
-        self.fan_experimental_toggle.connect("toggled", self._fan_experimental_changed)
-        fan_controls.append(self.fan_experimental_toggle)
-        self.fan_session_label = Gtk.Label(xalign=0, wrap=True)
-        self.fan_session_label.add_css_class("session-copy")
-        fan_controls.append(self.fan_session_label)
-        fan_buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        fan_buttons.add_css_class("fan-actions")
-        self.fan_start = Gtk.Button(label=t("fans.start_button", self.settings.language))
-        self.fan_start.connect("clicked", self._start_fans)
-        self.fan_stop = Gtk.Button(label=t("fans.stop_button", self.settings.language))
-        self.fan_stop.connect("clicked", lambda *_: self.fan_client.stop())
-        fan_buttons.append(self.fan_start)
-        fan_buttons.append(self.fan_stop)
-        fan_controls.append(fan_buttons)
-        fan_section.append(fan_controls)
-
-        self.preset_box = ActionFlowBox()
-        self.preset_box.set_selection_mode(Gtk.SelectionMode.NONE)
-        self.preset_box.set_column_spacing(10)
-        self.preset_box.set_row_spacing(10)
-        self.preset_box.set_min_children_per_line(1)
-        self.preset_box.set_max_children_per_line(4)
-        self.preset_box.set_homogeneous(True)
-        modes.append(self.preset_box)
-
-        profile_options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        self.profile_toggle = Gtk.ToggleButton(label=t("modes.advanced_toggle", self.settings.language))
-        self.profile_toggle.get_child().set_wrap(True)
-        self.profile_toggle.get_child().set_xalign(0)
-        self.profile_toggle.add_css_class("advanced-toggle")
-        self.profile_toggle.update_state([Gtk.AccessibleState.EXPANDED], [0])
-        modes.append(self.profile_toggle)
-        self.profile_revealer = Gtk.Revealer()
-        self.profile_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
-        self.profile_revealer.set_child(profile_options)
-        self.profile_toggle.connect("toggled", self._profile_details_toggled)
-        modes.append(self.profile_revealer)
-        self.profile_box = ActionFlowBox()
-        self.profile_box.set_selection_mode(Gtk.SelectionMode.NONE)
-        self.profile_box.set_column_spacing(10)
-        self.profile_box.set_row_spacing(10)
-        self.profile_box.set_min_children_per_line(1)
-        self.profile_box.set_max_children_per_line(3)
-        self.profile_box.set_homogeneous(True)
-        profile_options.append(self.profile_box)
-        self.profile_empty = Gtk.Label(
-            label=t("modes.firmware_empty", self.settings.language), xalign=0, wrap=True
-        )
-        self.profile_empty.add_css_class("empty-state")
-        profile_options.append(self.profile_empty)
-        settings_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        self.settings_control_heading = self._section_title(
-            t("settings.control_heading", self.settings.language),
-            t("settings.control_sub", self.settings.language),
-        )
-        self.control_group = Adw.PreferencesGroup()
-        self.control_row = Adw.ActionRow(
-            title=t("settings.control_row_title_bios", self.settings.language)
-        )
-        self.control_row.set_focusable(False)
-        self.control_row.set_subtitle(
-            t("settings.control_row_sub_bios", self.settings.language)
-        )
-        lock = Gtk.Image.new_from_icon_name("changes-prevent-symbolic")
-        self.control_row.add_prefix(lock)
-        self.control_group.add(self.control_row)
-        self.power_row = Adw.ActionRow(title=t("settings.power_row_title", self.settings.language))
-        self.power_row.set_focusable(False)
-        self.control_group.add(self.power_row)
-
-        self.settings_preferences_heading = self._section_title(
-            t("settings.preferences_heading", self.settings.language),
-            t("settings.preferences_sub", self.settings.language),
-        )
-        settings_page.append(self.settings_preferences_heading)
-        settings_group = Adw.PreferencesGroup()
-        self.settings_group = settings_group
-        settings_group.set_description(t("settings.preferences_desc", self.settings.language))
-        self.refresh_row = Adw.ComboRow(
-            title=t("settings.refresh_title", self.settings.language),
-            subtitle=t("settings.refresh_sub", self.settings.language),
-            use_subtitle=True,
-        )
-        self.refresh_row.set_model(
-            Gtk.StringList.new([format_duration(s, self.settings.language) for s in REFRESH_OPTIONS])
-        )
-        self.refresh_row.connect("notify::selected", self._refresh_changed)
-        settings_group.add(self.refresh_row)
-        self.color_row = Adw.ComboRow(
-            title=t("settings.color_title", self.settings.language),
-            subtitle=t("settings.color_sub", self.settings.language),
-            use_subtitle=True,
-        )
-        self.color_row.set_model(
-            Gtk.StringList.new([t(f"accent.{item[0]}", self.settings.language) for item in ACCENT_OPTIONS])
-        )
-        self.theme_row = Adw.ComboRow(
-            title=t("settings.theme_title", self.settings.language),
-            subtitle=t("settings.theme_sub", self.settings.language),
-            use_subtitle=True,
-        )
-        self.theme_row.set_model(
-            Gtk.StringList.new([t(f"theme.{item[0]}", self.settings.language) for item in THEME_OPTIONS])
-        )
-        self.history_row = Adw.ComboRow(
-            title=t("settings.history_title", self.settings.language),
-            subtitle=t("settings.history_sub", self.settings.language),
-            use_subtitle=True,
-        )
-        self.history_row.set_model(
-            Gtk.StringList.new([format_duration(s, self.settings.language) for s in HISTORY_OPTIONS])
-        )
-        self.animation_row = Adw.SwitchRow(
-            title=t("settings.animation_title", self.settings.language),
-            subtitle=t("settings.animation_sub", self.settings.language),
-        )
-        self.language_row = Adw.ComboRow(
-            title=t("settings.language_title", self.settings.language),
-            subtitle=t("settings.language_sub", self.settings.language),
-            use_subtitle=True,
-        )
-        self.language_row.set_model(Gtk.StringList.new([item[1] for item in LANGUAGE_OPTIONS]))
-
-        self._sync_preference_rows()
-
-        for row in (self.color_row, self.theme_row, self.history_row):
-            row.connect("notify::selected", self._display_changed)
-            settings_group.add(row)
-        self.animation_row.connect("notify::active", self._display_changed)
-        settings_group.add(self.animation_row)
-        self.language_row.connect("notify::selected", self._display_changed)
-        settings_group.add(self.language_row)
-
-        settings_page.append(settings_group)
-        settings_page.append(self.settings_control_heading)
-        settings_page.append(self.control_group)
+        overview = build_overview_page(self)
+        modes = build_modes_page(self)
+        fan_section = build_fans_page(self)
+        settings_page = build_settings_page(self)
 
         self.led_page = LedPage(LedDraftStore(self.settings_store.path.with_name("led-draft.json")))
         if hasattr(self.led_page, "set_language"):
@@ -554,17 +282,6 @@ class Dashboard(Gtk.ScrolledWindow):
         self.navigation.update_property(
             [Gtk.AccessibleProperty.LABEL], [t("nav.accessible_label", self.settings.language)]
         )
-        self.recovery_button = Gtk.Button(
-            icon_name="media-playback-stop-symbolic",
-            tooltip_text=t("header.recovery_tooltip", self.settings.language),
-        )
-        self.recovery_button.add_css_class("suggested-action")
-        self.recovery_button.update_property(
-            [Gtk.AccessibleProperty.LABEL],
-            [t("header.recovery_acc", self.settings.language)],
-        )
-        self.recovery_button.connect("clicked", lambda *_: self.fan_client.stop())
-        self.recovery_button.set_visible(False)
 
         self.theme_signal = self.style_manager.connect("notify::dark", lambda *_: self._apply_colors())
         self._apply_preferences(lang_changed=True)
@@ -616,15 +333,11 @@ class Dashboard(Gtk.ScrolledWindow):
     def _control_card(
         title: str,
         description: str,
-        status: ControlStatus,
         button: Gtk.ToggleButton,
-        action: str,
-        language: str = "vi",
     ) -> Gtk.Box:
         # Only the action is disabled; the reason remains legible/focus-independent.
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         card.add_css_class("control-card")
-        card.add_css_class(f"control-{status.kind}")
         title_label = Gtk.Label(label=title, xalign=0)
         title_label.add_css_class("heading")
         card.append(title_label)
@@ -640,45 +353,20 @@ class Dashboard(Gtk.ScrolledWindow):
             card.description_label = text
             card.append(text)
         badge = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        icons = {
-            "selected": "emblem-ok-symbolic",
-            "blocked": "changes-prevent-symbolic",
-            "unavailable": "dialog-warning-symbolic",
-            "busy": "content-loading-symbolic",
-            "preview": "view-reveal-symbolic",
-            "ready": "emblem-default-symbolic",
-        }
-        badge.append(Gtk.Image.new_from_icon_name(icons[status.kind]))
-        badge.append(Gtk.Label(label=status.label, xalign=0))
+        badge.append(Gtk.Image())
+        badge.append(Gtk.Label(xalign=0))
         badge.add_css_class("control-badge")
         card.append(badge)
-        reason = Gtk.Label(label=status.detail, xalign=0)
+        reason = Gtk.Label(xalign=0)
         reason.set_wrap(True)
         reason.set_max_width_chars(22)
         reason.set_vexpand(True)
         reason.set_valign(Gtk.Align.START)
         card.append(reason)
-        button.set_active(status.selected)
-        button.set_sensitive(status.enabled)
         button.set_hexpand(True)
-        is_vi = language == "vi"
-        if status.kind == "busy":
-            action_label = "Đang chuyển profile…" if is_vi else "Switching profile…"
-        elif status.selected:
-            if is_vi:
-                action_label = "Đang dùng" if status.label == "Đang dùng" else "Đang chọn"
-            else:
-                action_label = "Active" if status.label in ("Đang dùng", "Active") else "Selected"
-        else:
-            action_label = action if status.enabled else ("Không khả dụng" if is_vi else "Unavailable")
-        button.set_label(action_label)
-        if status.selected:
-            button.add_css_class("suggested-action")
-        button.update_property([Gtk.AccessibleProperty.LABEL], [f"{title}: {action_label}"])
-        button.set_tooltip_text(f"{title}: {status.label}. {status.detail}")
         card.append(button)
         card.status_widgets = (badge.get_first_child(), badge.get_last_child(), reason, button)
-        card.status_kind = status.kind
+        card.status_kind = None
         return card
 
     @staticmethod
@@ -688,7 +376,8 @@ class Dashboard(Gtk.ScrolledWindow):
             card.title_label.set_text(title)
         if hasattr(card, "description_label") and card.description_label is not None and description:
             card.description_label.set_text(description)
-        card.remove_css_class(f"control-{card.status_kind}")
+        if card.status_kind is not None:
+            card.remove_css_class(f"control-{card.status_kind}")
         card.add_css_class(f"control-{status.kind}")
         card.status_kind = status.kind
         icon.set_from_icon_name({
@@ -700,9 +389,11 @@ class Dashboard(Gtk.ScrolledWindow):
         reason.set_text(status.detail)
         if card.has_css_class("preset-card"):
             simple = status.kind in {"ready", "selected"}
-            reason.set_visible(not simple)
+            reason.set_visible(not simple and bool(status.detail))
             card.description_label.set_visible(simple)
             badge.get_parent().set_visible(status.kind != "ready")
+        else:
+            reason.set_visible(bool(status.detail))
         button.set_active(status.selected)
         button.set_sensitive(status.enabled)
         is_vi = language == "vi"
@@ -714,7 +405,8 @@ class Dashboard(Gtk.ScrolledWindow):
         else:
             button.remove_css_class("suggested-action")
         button.update_property([Gtk.AccessibleProperty.LABEL], [f"{title}: {button.get_label()}"])
-        button.set_tooltip_text(f"{title}: {status.label}. {status.detail}")
+        tooltip = f"{title}: {status.label}" + (f". {status.detail}" if status.detail else "")
+        button.set_tooltip_text(tooltip)
 
     @staticmethod
     def _sync_rows(container, cache, entries) -> None:
@@ -782,8 +474,18 @@ class Dashboard(Gtk.ScrolledWindow):
 
     def _profile_status(
         self, state: SystemSnapshot, profile: str | None, selected: bool,
-        *, preset: bool = False,
+        *, preset: bool = False, transport_reasons=None,
     ) -> ControlStatus:
+        holding = self._max_speed_holding()
+        if holding or self.max_speed_client.busy:
+            is_vi = self.settings.language == "vi"
+            if holding:
+                detail = ("Để đổi chế độ, vào Quạt và bấm Max Speed một lần để dừng giữ."
+                          if is_vi else "To change profile, open Fans and tap Max Speed once to stop the hold.")
+            else:
+                detail = ("Chờ yêu cầu Max Speed kết thúc trước khi đổi chế độ."
+                          if is_vi else "Wait for the Max Speed request to finish before changing profile.")
+            return ControlStatus("blocked", "Bị khóa" if is_vi else "Blocked", detail, False, selected)
         power_state = self.power_client.state
         daemon_manages_profile = bool(
             profile and power_state.supports_platform_profile(profile)
@@ -808,29 +510,22 @@ class Dashboard(Gtk.ScrolledWindow):
         if profile and blocked is None:
             if profile not in SAFE_PROFILES:
                 blocked = "Profile chưa được policy cho phép."
-        transport_available = self.power_client.available if daemon_manages_profile else self.profile_client.available
-        if record_only:
-            detail = "Chỉ lưu lựa chọn; không gửi lệnh phần cứng."
-        elif profile and not daemon_manages_profile:
-            detail = (
-                "Profile này không thuộc power-profiles-daemon; dùng privileged "
-                "helper với read-back 2,75 giây."
-            )
-            if not self.profile_client.available:
-                reason = self.profile_client.unavailable_reason
-                detail = reason if isinstance(reason, str) else "Privileged helper chưa khả dụng hoặc cần cập nhật."
-            elif profile == "custom":
-                detail = "Thermal profile firmware, không phải fan curve/manual RPM. Cần AC, BIOS auto và CPU/GPU ≤ 50 °C; chọn Tiết kiệm để hạ nhiệt trước."
-        else:
-            detail = (self.power_client.unavailable_reason if not transport_available else power_state.warning(profile)) or (
-                "Đổi qua power-profiles-daemon và xác minh cả PPD lẫn Alienware "
-                "platform profile; BIOS / EC vẫn kiểm soát quạt."
-            )
+        detail = ""
+        reason = None
+        if not record_only:
+            client = self.power_client if daemon_manages_profile else self.profile_client
+            if transport_reasons is None:
+                reason = client.unavailable_reason
+            else:
+                if client not in transport_reasons:
+                    transport_reasons[client] = client.unavailable_reason
+                reason = transport_reasons[client]
+            detail = reason or (power_state.warning(profile) if daemon_manages_profile else "")
         return control_status(
             selected=selected,
             busy=self._profile_change_busy(),
             block_reason=None if record_only else (t_message(blocked, self.settings.language) if blocked else None),
-            available=record_only or transport_available,
+            available=reason is None,
             detail=t_message(detail, self.settings.language) if detail else "",
             selected_label=("Đang chọn" if preset else "Đang dùng") if self.settings.language == "vi" else ("Selected" if preset else "Active"),
             lang=self.settings.language,
@@ -857,12 +552,18 @@ class Dashboard(Gtk.ScrolledWindow):
         # Updating cached controls is cheap and keeps busy indicators immediate.
         if render_cached and self.last_snapshot is not None:
             self._render(self.last_snapshot)
-        self.poller.request(self._snapshot_ready, self._snapshot_failed)
+        requested_at = time.monotonic()
+        self.poller.request(lambda snapshot: self._snapshot_ready(snapshot, requested_at), self._snapshot_failed)
 
     def _read_snapshot(self) -> DashboardSnapshot:
-        return DashboardSnapshot(self.backend.snapshot(), self.resource_reader.read(), monotonic_at=time.monotonic())
+        return DashboardSnapshot(
+            self.backend.snapshot(),
+            self.resource_reader.read(),
+            monotonic_at=time.monotonic(),
+            ac_online=read_ac_online(self.backend.sys_root),
+        )
 
-    def _snapshot_ready(self, snapshot: DashboardSnapshot) -> None:
+    def _snapshot_ready(self, snapshot: DashboardSnapshot, requested_at: float | None = None) -> None:
         if self.closed:
             return
         scroll_anchor = self._scroll_anchor()
@@ -874,6 +575,11 @@ class Dashboard(Gtk.ScrolledWindow):
         delivery_delay = max(0.0, now - snapshot.monotonic_at) if snapshot.monotonic_at is not None else hardware_age
         self.snapshot_deadline = now + SNAPSHOT_MAX_AGE_SECONDS - hardware_age
         fresh = not self.snapshot_stale
+        current = snapshot.hardware.profile.current
+        if fresh and current and requested_at is not None and requested_at >= self._f17_read_after:
+            self._f17_read_after = 0.0
+            if current != "performance":
+                self._f17_return_profile = None
         sample_at = time.clock_gettime(HISTORY_CLOCK)
         target_at = sample_at - delivery_delay if fresh else sample_at
         last_sample = self.history_chart.history.samples[-1][0] if self.history_chart.history.samples else None
@@ -898,11 +604,118 @@ class Dashboard(Gtk.ScrolledWindow):
         if warnings:
             self.data_status_label.add_css_class("warning")
         self._render(snapshot.hardware)
+        self._process_snapshot_automation(snapshot.hardware, fresh=fresh, on_ac=snapshot.ac_online)
         if scroll_anchor is not None:
             self._restore_scroll_anchor(*scroll_anchor)
 
+    @staticmethod
+    def _format_tray_telemetry(
+        state: SystemSnapshot,
+        resources: ResourceMetrics,
+        *,
+        stale: bool = False,
+        lang: str = "vi",
+    ) -> tuple[str, str]:
+        if stale:
+            return "CPU — | GPU —", t("tray.stale_summary", lang)
+        cpu_t = next((s.celsius for s in state.temperatures if "cpu" in s.label.casefold()), None)
+        gpu_t = next((s.celsius for s in state.temperatures if "gpu" in s.label.casefold()), None)
+        cpu_p = resources.cpu_percent
+        gpu_p = resources.gpu_percent
+
+        def _segment(name: str, pct: float | None, temp: float | None) -> str | None:
+            tokens = []
+            if pct is not None and 0 <= pct <= 100:
+                tokens.append(f"{pct:.0f}%")
+            if temp is not None and 0 <= temp <= 150:
+                tokens.append(f"{temp:.0f}°C")
+            return f"{name} {' '.join(tokens)}" if tokens else None
+
+        bar_parts = [seg for seg in (_segment("CPU", cpu_p, cpu_t), _segment("GPU", gpu_p, gpu_t)) if seg]
+        bar_label = " | ".join(bar_parts) if bar_parts else "CPU — | GPU —"
+
+        fans = state.awcc_fans or state.fans
+        max_rpm = max((f.rpm for f in fans if f.rpm is not None), default=None)
+        summary_parts = list(bar_parts)
+        if max_rpm is not None:
+            summary_parts.append(f"{max_rpm} RPM")
+        summary = " · ".join(summary_parts) if summary_parts else "Alienware Control Center"
+        return bar_label, summary
+
+    def _process_snapshot_automation(
+        self,
+        state: SystemSnapshot,
+        *,
+        fresh: bool,
+        on_ac: bool | None | object = _UNSET,
+    ) -> None:
+        if self.on_tray_update is not None:
+            bar_label, summary = self._format_tray_telemetry(
+                state, self.resources, stale=not fresh, lang=self.settings.language
+            )
+            self.on_tray_update(
+                label=bar_label,
+                summary=summary,
+                profile=state.profile.current,
+                lang=self.settings.language,
+            )
+
+        if self.settings.anomaly_alerts:
+            for alert in self.anomaly_monitor.check(state, stale=not fresh, lang=self.settings.language):
+                self.notify(f"{alert.title} — {alert.body}")
+                if self.on_desktop_alert is not None:
+                    self.on_desktop_alert(alert.code, alert.title, alert.body)
+
+        else:
+            self.anomaly_monitor.reset()
+
+        if fresh:
+            ac_state = read_ac_online(self.backend.sys_root) if on_ac is _UNSET else on_ac
+            if self.power_monitor.last_on_ac is None or not self._profile_change_busy():
+                transition = self.power_monitor.observe(
+                    ac_state,
+                    enabled=self.settings.auto_power_switch,
+                    ac_profile=self.settings.ac_profile,
+                    battery_profile=self.settings.battery_profile,
+                    battery_led_stealth=self.settings.battery_led_stealth,
+                )
+                if transition is not None:
+                    self._apply_power_transition(state, transition)
+
+    def _apply_power_transition(self, state: SystemSnapshot, transition) -> None:
+        is_vi = self.settings.language == "vi"
+        target = transition.target_profile
+        if not self._profile_change_busy() and state.profile.current != target:
+            status = self._profile_status(state, target, False)
+            if status.enabled:
+                if self._set_profile(target, self._profile_finished):
+                    src = ("cắm sạc (AC)" if is_vi else "AC power") if transition.on_ac else ("dùng Pin" if is_vi else "battery")
+                    self.notify(
+                        f"Nguồn {src}: tự chuyển sang {self._profile_label(target)}…"
+                        if is_vi else f"Switched to {src}: applying {self._profile_label(target)}…"
+                    )
+        if hasattr(self, "led_page"):
+            if transition.led_stealth and hasattr(self.led_page, "_blackout_all"):
+                if self._pre_stealth_led_snapshot is None and hasattr(self.led_page, "capture_lighting_state"):
+                    self._pre_stealth_led_snapshot = self.led_page.capture_lighting_state()
+                self.led_page._blackout_all()
+            elif not transition.led_stealth:
+                saved = self._pre_stealth_led_snapshot
+                self._pre_stealth_led_snapshot = None
+                if getattr(self.settings, "sync_profile_lighting", False) and hasattr(self.led_page, "apply_profile_lighting"):
+                    self.led_page.apply_profile_lighting(target)
+                elif saved is not None and hasattr(self.led_page, "restore_lighting_state"):
+                    self.led_page.restore_lighting_state(saved)
+                elif hasattr(self.led_page, "apply_profile_lighting"):
+                    self.led_page.apply_profile_lighting(target)
+
+    def _request_profile_from_tray(self, profile: str) -> None:
+        self._request_profile(None, profile)
+
     def _snapshot_failed(self, error: str) -> None:
         self._snapshot_error = True
+        if self.last_snapshot is not None:
+            self.anomaly_monitor.check(self.last_snapshot, stale=True)
         self.history_chart.history.append(None, time.clock_gettime(HISTORY_CLOCK))
         is_vi = self.settings.language == "vi"
         self.data_status_label.set_text("Không cập nhật được · giá trị bên dưới có thể đã cũ" if is_vi else "Update failed · values below may be stale")
@@ -910,6 +723,8 @@ class Dashboard(Gtk.ScrolledWindow):
         self.banner.set_title("Không đọc được dữ liệu mới; chưa xác nhận trạng thái phần cứng" if is_vi else "Cannot read fresh data; hardware state unconfirmed")
         if self.last_snapshot is not None:
             self._render(self.last_snapshot)
+        if self.on_tray_update is not None:
+            self.on_tray_update(label="CPU — | GPU —", summary=t("tray.failed_summary", self.settings.language))
         self.notify(f"Không đọc được telemetry: {error}")
 
     def close(self) -> bool:
@@ -921,10 +736,9 @@ class Dashboard(Gtk.ScrolledWindow):
         if display is not None:
             Gtk.StyleContext.remove_provider_for_display(display, self.color_provider)
         self.style_manager.set_color_scheme(self.previous_color_scheme)
-        if self.fan_confirmation is not None:
-            self.fan_confirmation.close()
-            self.fan_confirmation = None
-        self.fan_client.close()
+        self._cancel_hold_charge()
+        if hasattr(self, "max_speed_ring"):
+            self.max_speed_ring.stop_animation()
         self.max_speed_client.close()
         self.poller.close()
         if hasattr(self, "led_page") and hasattr(self.led_page, "close"):
@@ -983,7 +797,7 @@ class Dashboard(Gtk.ScrolledWindow):
         power_state = self.power_client.refresh()
         self.banner.set_revealed(bool(
             self.snapshot_stale or cap.external_awccd_controller
-            or self.fan_client.state.running or cap.control_state != ControlState.BIOS_AUTO
+            or cap.control_state != ControlState.BIOS_AUTO
         ))
         if self.snapshot_stale:
             self.data_status_label.set_text("Không cập nhật được · giá trị bên dưới có thể đã cũ" if is_vi else "Update failed · values below may be stale")
@@ -991,8 +805,6 @@ class Dashboard(Gtk.ScrolledWindow):
             self.banner.set_title("Không đọc được dữ liệu mới; chưa xác nhận trạng thái phần cứng" if is_vi else "Cannot read fresh data; hardware state unconfirmed")
         elif cap.external_awccd_controller:
             self.banner.set_title("Xung đột controller: awccd đang ghi profile và fan boost" if is_vi else "Controller conflict: awccd is writing profile and fan boost")
-        elif self.fan_client.state.running:
-            self.banner.set_title(t_message(self.fan_client.state.message, self.settings.language))
         elif cap.stable_manual_fan_control:
             self.banner.set_title("Manual fan control đã được xác minh" if is_vi else "Manual fan control verified")
         else:
@@ -1064,19 +876,14 @@ class Dashboard(Gtk.ScrolledWindow):
                     else f"Performance degraded: {power_state.performance_degraded}"
                 )
             else:
-                self.power_row.set_subtitle(
-                    "Mode chuẩn được đổi qua power-profiles-daemon D-Bus"
-                    if self.settings.language == "vi"
-                    else "Standard mode changed via power-profiles-daemon D-Bus"
-                )
+                self.power_row.set_subtitle("")
         else:
             self.power_row.set_title(
                 "power-profiles-daemon không khả dụng" if self.settings.language == "vi" else "power-profiles-daemon unavailable"
             )
-            self.power_row.set_subtitle(
-                "Fallback sang privileged helper có read-back" if self.settings.language == "vi" else "Fallback to privileged helper with read-back"
-            )
+            self.power_row.set_subtitle("")
 
+        transport_reasons = {}
         for preset in PRESETS:
             title = self._preset_label(preset)
             preset_active = (
@@ -1085,12 +892,12 @@ class Dashboard(Gtk.ScrolledWindow):
                 else preset.profile == state.profile.current
                 and self.settings.preferred_preset != "auto"
             )
-            status = self._profile_status(state, preset.profile, preset_active, preset=True)
+            status = self._profile_status(state, preset.profile, preset_active, preset=True, transport_reasons=transport_reasons)
             action_text = "Chọn chế độ" if self.settings.language == "vi" else "Select Mode"
             desc = self._preset_description(preset.key)
             if preset.key not in self.preset_cards:
                 button = Gtk.ToggleButton()
-                card = self._control_card(title, desc, status, button, action_text, language=self.settings.language)
+                card = self._control_card(title, desc, button)
                 card.add_css_class("preset-card")
                 button.connect("clicked", self._request_preset, preset)
                 self.preset_box.insert(card, -1)
@@ -1103,12 +910,12 @@ class Dashboard(Gtk.ScrolledWindow):
                 card = self.profile_cards.pop(profile)
                 self.profile_box.remove(card.get_parent())
         for profile in state.profile.choices:
-            status = self._profile_status(state, profile, profile == state.profile.current)
+            status = self._profile_status(state, profile, profile == state.profile.current, transport_reasons=transport_reasons)
             profile_title = self._profile_label(profile)
             action_text = "Áp dụng profile" if self.settings.language == "vi" else "Apply Profile"
             if profile not in self.profile_cards:
                 button = Gtk.ToggleButton()
-                card = self._control_card(profile_title, "", status, button, action_text, language=self.settings.language)
+                card = self._control_card(profile_title, "", button)
                 button.connect("clicked", self._request_profile, profile)
                 self.profile_box.insert(card, -1)
                 card.get_parent().set_focusable(False)
@@ -1139,7 +946,6 @@ class Dashboard(Gtk.ScrolledWindow):
             else:
                 tt = f"AWCC channel {fan.channel} · sensor {fan.temperature_channel or '—'} · reference fan_max {fan.max_rpm or '—'} RPM"
             self.fan_rows[("awcc", fan.channel)][0].set_tooltip_text(tt)
-        self._render_fan_controls(state)
         self._render_max_speed(state)
 
         self.control_row.remove_css_class("success")
@@ -1158,17 +964,18 @@ class Dashboard(Gtk.ScrolledWindow):
             else labels[cap.control_state]
         )
         self.control_row.set_subtitle(" ".join(t_message(r, self.settings.language) for r in cap.reasons))
-        if self.fan_client.state.running:
-            self.control_row.set_title(
-                "Phiên AWCC boost có watchdog — không phải SMM manual"
-                if is_vi
-                else "Watchdog-backed AWCC boost session — not SMM manual"
-            )
-            self.control_row.set_subtitle(t_message(self.fan_client.state.message, self.settings.language))
+
+    def _max_speed_holding(self) -> bool:
+        return getattr(self.max_speed_client, "holding", False) is True
+
+    def _max_speed_permanent(self) -> bool:
+        return self._max_speed_holding() and getattr(self.max_speed_client, "permanent", False) is True
 
     def _max_speed_block_reason(self, state):
         is_vi = self.settings.language == "vi"
-        if self._profile_change_busy() or self.fan_confirmation is not None or self.fan_client.state.running:
+        if self._max_speed_holding():
+            return None
+        if self._profile_change_busy():
             return "Chờ thao tác profile/quạt hiện tại kết thúc trước." if is_vi else "Wait for current profile/fan operation to finish."
         if state is None or self.snapshot_stale:
             return "Chờ dữ liệu hệ thống mới trước khi yêu cầu Max Speed." if is_vi else "Awaiting fresh system telemetry before requesting Max Speed."
@@ -1182,10 +989,18 @@ class Dashboard(Gtk.ScrolledWindow):
 
     def _render_max_speed(self, state):
         reason = self._max_speed_block_reason(state)
-        self.max_speed_button.set_sensitive(reason is None)
+        charging = self._hold_charge_source_id is not None
+        if not charging:
+            self.max_speed_button.set_sensitive(reason is None)
         is_vi = self.settings.language == "vi"
-        detail = reason or ("Gửi mức cao nhất một lần; BIOS có thể tự điều chỉnh lại." if is_vi else "Send one-shot maximum fan speed; BIOS may adjust back.")
-        self.max_speed_button.set_tooltip_text(detail)
+        if self._max_speed_permanent():
+            detail = "Đang khóa vĩnh viễn Max Speed (bấm 1 lần để tắt)." if is_vi else "Max Speed locked permanently (tap once to unlock)."
+        elif self._max_speed_holding():
+            detail = "Đang khóa giữ Max Speed 5 phút (bấm 1 lần để tắt, giữ thêm 5 giây để khóa vĩnh viễn)." if is_vi else "Max Speed locked for 5 minutes (tap once to unlock, hold 5s more for permanent lock)."
+        else:
+            detail = reason or t("fans.max_speed_tooltip", self.settings.language)
+        if self._hold_charge_source_id is None and self.max_speed_button.get_tooltip_text() != detail:
+            self.max_speed_button.set_tooltip_text(detail)
         self.max_speed_button.update_property([Gtk.AccessibleProperty.DESCRIPTION], [detail])
         self._sync_max_speed_motion()
 
@@ -1196,6 +1011,8 @@ class Dashboard(Gtk.ScrolledWindow):
             if settings is not None
             else True
         )
+        holding = self._max_speed_holding()
+        charging = self._hold_charge_source_id is not None
         animate = (
             self.settings.animate_fans
             and system_animations
@@ -1206,8 +1023,132 @@ class Dashboard(Gtk.ScrolledWindow):
             self.max_speed_button.add_css_class("nitro-motion")
         else:
             self.max_speed_button.remove_css_class("nitro-motion")
+        if holding and animate:
+            self.max_speed_button.add_css_class("nitro-locked")
+        else:
+            self.max_speed_button.remove_css_class("nitro-locked")
+        if charging:
+            self.max_speed_button.add_css_class("nitro-charging")
+        else:
+            self.max_speed_button.remove_css_class("nitro-charging")
+        is_vi = self.settings.language == "vi"
+        permanent = self._max_speed_permanent()
+        if hasattr(self, "max_speed_subtitle"):
+            if permanent:
+                self.max_speed_subtitle.set_text("VĨNH VIỄN · TẮT" if is_vi else "LOCKED ∞ · STOP")
+            elif holding:
+                self.max_speed_subtitle.set_text("ĐANG GIỮ 5P · TẮT" if is_vi else "5M LOCK · STOP")
+            elif not charging:
+                self.max_speed_subtitle.set_text("MAX SPEED")
+        if hasattr(self, "max_speed_ring"):
+            self._update_max_speed_ring()
+
+    def _update_max_speed_ring(self) -> None:
+        settings = Gtk.Settings.get_default()
+        system_animations = bool(settings.get_property("gtk-enable-animations")) if settings is not None else True
+        animate = self.settings.animate_fans and system_animations
+        found, accent = self.max_speed_button.get_style_context().lookup_color("accent_color")
+        rgb = (accent.red, accent.green, accent.blue) if found and accent is not None else (1.0, 1.0, 1.0)
+        self.max_speed_ring.set_state(
+            self._hold_charge_progress,
+            self._max_speed_holding() and self._hold_charge_progress <= 0.0,
+            rgb,
+            animate=animate,
+        )
+
+    def _on_max_speed_press(self, _gesture, _n_press, _x, _y) -> None:
+        self._suppress_max_speed_click = False
+        self._begin_hold_charge()
+
+    def _on_max_speed_gesture_cancel(self, *_args) -> None:
+        self._suppress_max_speed_click = False
+        self._cancel_hold_charge()
+
+    def _on_max_speed_key_pressed(self, _ctrl, keyval, _keycode, _state) -> bool:
+        if keyval in (Gdk.KEY_space, Gdk.KEY_Return, Gdk.KEY_KP_Enter) and self._hold_charge_source_id is None:
+            self._suppress_max_speed_click = False
+            self._begin_hold_charge()
+        return False
+
+    def _on_max_speed_key_released(self, _ctrl, keyval, _keycode, _state) -> None:
+        if keyval in (Gdk.KEY_space, Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            self._cancel_hold_charge()
+
+    def _begin_hold_charge(self) -> None:
+        if self._max_speed_permanent() or not self.max_speed_button.get_sensitive():
+            return
+        if not self._max_speed_holding() and self._max_speed_block_reason(self.last_snapshot) is not None:
+            return
+        self._cancel_hold_charge()
+        self._hold_charge_start = time.monotonic()
+        self._hold_charge_progress = 0.01
+        self._hold_charge_source_id = GLib.timeout_add(16, self._hold_charge_tick)
+        self._sync_max_speed_motion()
+
+    def _clear_suppressed_max_speed_click(self) -> bool:
+        self._suppress_max_speed_click = False
+        return GLib.SOURCE_REMOVE
+
+    def _cancel_hold_charge(self) -> None:
+        source = self._hold_charge_source_id
+        self._hold_charge_source_id = None
+        if source is not None:
+            GLib.source_remove(source)
+        self._hold_charge_start = None
+        self._hold_charge_progress = 0.0
+        if self._suppress_max_speed_click:
+            GLib.idle_add(self._clear_suppressed_max_speed_click)
+        self._sync_max_speed_motion()
+
+    def _hold_charge_tick(self) -> bool:
+        if self._hold_charge_start is None or self.closed:
+            self._hold_charge_source_id = None
+            return GLib.SOURCE_REMOVE
+        elapsed = time.monotonic() - self._hold_charge_start
+        hold_seconds = 5.0
+        if elapsed >= hold_seconds:
+            self._hold_charge_source_id = None
+            self._hold_charge_start = None
+            self._hold_charge_progress = 0.0
+            self._suppress_max_speed_click = True
+            if self._max_speed_holding():
+                self._lock_permanent_max_speed_hold()
+            else:
+                self._start_max_speed_hold()
+            return GLib.SOURCE_REMOVE
+        self._hold_charge_progress = min(1.0, elapsed / hold_seconds)
+        if hasattr(self, "max_speed_ring"):
+            self._update_max_speed_ring()
+        return GLib.SOURCE_CONTINUE
+
+    def _start_max_speed_hold(self) -> None:
+        reason = self._max_speed_block_reason(self.last_snapshot)
+        if reason:
+            self._sync_max_speed_motion()
+            self.notify(reason)
+            return
+        if hasattr(self.max_speed_client, "start_hold") and self.max_speed_client.start_hold(self._max_speed_finished):
+            self.notify("Đang mở khóa giữ Max Speed 5 phút (vòng lặp 3s)…" if self.settings.language == "vi" else "Locking Max Speed 5-min hold loop (3s)…")
+            self._fan_changed()
+        else:
+            self._sync_max_speed_motion()
+
+    def _lock_permanent_max_speed_hold(self) -> None:
+        if hasattr(self.max_speed_client, "lock_permanent") and self.max_speed_client.lock_permanent():
+            self.notify("Đang chuyển sang khóa vĩnh viễn Max Speed…" if self.settings.language == "vi" else "Switching to permanent Max Speed lock…")
+            self._fan_changed()
+        else:
+            self._sync_max_speed_motion()
 
     def _request_max_speed(self, _button):
+        if self._suppress_max_speed_click:
+            self._suppress_max_speed_click = False
+            return
+        if self._max_speed_holding():
+            if self.max_speed_client.stop_hold():
+                self.notify("Đang dừng giữ Max Speed…" if self.settings.language == "vi" else "Stopping Max Speed hold…")
+                self._fan_changed()
+            return
         reason = self._max_speed_block_reason(self.last_snapshot)
         if reason:
             self.notify(reason)
@@ -1226,303 +1167,6 @@ class Dashboard(Gtk.ScrolledWindow):
             # Keep controls immediately responsive; never perform a hardware read here.
             self._render(self.last_snapshot)
 
-    def _fan_experimental_changed(self, toggle):
-        if self.fan_client.state.running or self.fan_confirmation is not None:
-            toggle.set_active(self.fan_client.experimental is True)
-            return
-        self._syncing_fan_slider = True
-        for channel, slider in self.fan_sliders.items():
-            self.fan_desired[channel] = 100
-            slider.set_value(100)
-        self._syncing_fan_slider = False
-        self.fan_client.set_experimental(toggle.get_active())
-
-    def _fan_start_profile_allowed(self, state):
-        return state.profile.current in (("balanced", "performance")
-                                        if self.fan_client.experimental is True else ("custom",))
-
-    def _render_fan_controls(self, state):
-        client = self.fan_client
-        status = client.state
-        self.recovery_button.set_visible(status.running)
-        self.sections.get_page(self.fan_list.get_parent()).set_needs_attention(status.running)
-        reason = client.unavailable_reason
-        experimental = client.experimental is True
-        custom = state.profile.current == "custom"
-        is_vi = self.settings.language == "vi"
-        self.fan_experimental_toggle.set_sensitive(not status.running and self.fan_confirmation is None)
-        if status.running:
-            self.fan_controls_toggle.set_active(True)
-        self.fan_controls_toggle.set_label(
-            (t("fans.advanced_toggle_active", self.settings.language) if is_vi else "Fan control · session active")
-            if status.running else
-            (t("fans.advanced_toggle", self.settings.language) if is_vi else "Show advanced fan controls")
-        )
-        self.fan_controls_toggle.set_sensitive(not status.running)
-        expanded = self.fan_controls_toggle.get_active()
-        self.session_panel.set_visible(expanded)
-        if status.running:
-            summary_txt = t_message(status.message, self.settings.language)
-        elif reason:
-            summary_txt = t_message(reason, self.settings.language)
-        elif experimental:
-            summary_txt = (
-                "THỬ NGHIỆM GIỚI HẠN · từ Balanced/Performance; helper tự quản lý Custom và phục hồi."
-                if is_vi else
-                "LIMITED TRIAL · from Balanced/Performance; helper manages Custom and recovery."
-            )
-        else:
-            summary_txt = (
-                "Chọn Custom trong hồ sơ nhiệt để bắt đầu phiên điều khiển quạt."
-                if is_vi else
-                "Select Custom in thermal profiles to begin fan control session."
-            )
-        self.fan_summary.set_text(summary_txt)
-        self.fan_start.set_sensitive(bool(self._fan_start_profile_allowed(state) and not self.snapshot_stale and not self._profile_change_busy()
-                                          and reason is None and self.fan_confirmation is None))
-        self.fan_stop.set_sensitive(status.running)
-        for button, prominent in ((self.fan_start, self.fan_start.get_sensitive()),
-                                  (self.fan_stop, status.running)):
-            if prominent:
-                button.add_css_class("suggested-action")
-            else:
-                button.remove_css_class("suggested-action")
-        if status.running:
-            rem = f"Còn {status.remaining:.0f} giây." if is_vi else f"{status.remaining:.0f}s remaining."
-            detail = f"{t_message(status.message, self.settings.language)} · {rem}"
-        else:
-            detail = t_message(reason or status.message, self.settings.language)
-            if experimental:
-                detail += (
-                    " THỬ NGHIỆM: chỉ các điểm lấy mẫu bước 10 và 255; quạt 3–4 không có raw 0. "
-                    "Một kênh khác 100 mỗi lần, tối đa 60 giây; chưa kiểm chứng dài hạn/UI. "
-                    "Bắt đầu từ Balanced/Performance; không tự chuyển Custom trước. Raw không phải % RPM."
-                    if is_vi else
-                    " TRIAL: only step-10 sample points and 255; fans 3–4 have no raw 0. "
-                    "One channel differs from 100 at a time, max 60s; unverified long-term. "
-                    "Starts from Balanced/Performance. Raw is not % RPM."
-                )
-            else:
-                detail += (
-                    " Chọn Custom trước; raw 0–255, một kênh khác 100 mỗi lần. Chỉ 64/100 đã kiểm chứng RPM; raw không phải % RPM."
-                    if is_vi else
-                    " Select Custom first; raw 0–255, one channel differs from 100 at a time. Only 64/100 verified; raw is not % RPM."
-                )
-        self.fan_session_label.set_text(detail)
-        for channel in tuple(self.fan_sliders):
-            if ("awcc", channel) not in self.fan_rows:
-                del self.fan_sliders[channel]
-                del self.fan_apply[channel]
-                del self.fan_desired_labels[channel]
-                self.fan_desired.pop(channel, None)
-        for fan in state.awcc_fans:
-            if fan.channel not in (1, 2, 3, 4):
-                continue
-            channel = fan.channel
-            self.fan_rows[("awcc", channel)][0].controls_box.set_visible(expanded)
-            if channel not in self.fan_sliders:
-                slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 255, 1)
-                slider.set_draw_value(True)
-                slider.set_digits(0)
-                slider.set_hexpand(True)
-                slider.set_size_request(100, -1)
-                slider_acc = (
-                    f"{fan.label}, AWCC kênh {channel}: mức yêu cầu raw 0 đến 255"
-                    if is_vi else
-                    f"{fan.label}, AWCC channel {channel}: target raw 0 to 255"
-                )
-                slider.update_property([Gtk.AccessibleProperty.LABEL], [slider_acc])
-                slider.add_mark(0, Gtk.PositionType.BOTTOM, "raw 0")
-                slider.add_mark(255, Gtk.PositionType.BOTTOM, "raw 255")
-                slider.set_value(100)
-                slider.connect("value-changed", self._fan_slider_changed, channel)
-                apply = Gtk.Button(label=t("fans.apply", self.settings.language))
-                apply.set_valign(Gtk.Align.CENTER)
-                apply_acc = (
-                    f"Áp dụng mức yêu cầu cho {fan.label}, kênh {channel}"
-                    if is_vi else
-                    f"Apply target for {fan.label}, channel {channel}"
-                )
-                apply.update_property([Gtk.AccessibleProperty.LABEL], [apply_acc])
-                apply.connect("clicked", self._apply_fan, channel)
-                box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                box.append(slider)
-                box.append(apply)
-                des_init = (
-                    "Mức yêu cầu · raw 100 · chưa gửi"
-                    if is_vi else
-                    "Requested · raw 100 · pending send"
-                )
-                desired = Gtk.Label(label=des_init, xalign=0, wrap=True)
-                desired.add_css_class("dim-label")
-                row = self.fan_rows[("awcc", channel)][0]
-                row.controls_box.append(desired)
-                row.controls_box.append(box)
-                self.fan_sliders[channel] = slider
-                self.fan_apply[channel] = apply
-                self.fan_desired_labels[channel] = desired
-                self.fan_desired[channel] = 100
-            slider = self.fan_sliders[channel]
-            lower = allowed_raw(channel)[0] if experimental else 0
-            step = 10 if experimental else 1
-            adjustment = slider.get_adjustment()
-            if (adjustment.get_lower(), adjustment.get_step_increment()) != (lower, step):
-                self._syncing_fan_slider = True
-                slider.set_range(lower, 255)
-                slider.set_increments(step, 50 if experimental else 10)
-                slider.set_value(self.fan_desired[channel])
-                slider.clear_marks()
-                slider.add_mark(lower, Gtk.PositionType.BOTTOM, f"raw {lower}")
-                slider.add_mark(255, Gtk.PositionType.BOTTOM, "raw 255")
-                slider_desc = (
-                    f"{fan.label}, AWCC kênh {channel}: raw {lower} đến 255" +
-                    (", chỉ mức lấy mẫu; chưa chứng nhận production" if experimental else "")
-                    if is_vi else
-                    f"{fan.label}, AWCC channel {channel}: raw {lower} to 255" +
-                    (", sampled points only; not certified for production" if experimental else "")
-                )
-                slider.update_property([Gtk.AccessibleProperty.LABEL], [slider_desc])
-                self._syncing_fan_slider = False
-            raw = self.fan_desired[channel]
-            if is_vi:
-                if status.pending and raw != status.levels[channel - 1]:
-                    phase = "đang chờ xác nhận"
-                elif status.ready and raw == status.levels[channel - 1]:
-                    phase = "đã xác nhận trong phiên"
-                else:
-                    phase = "chưa gửi"
-                self.fan_desired_labels[channel].set_text(f"Mức yêu cầu · raw {raw} · {phase}")
-            else:
-                if status.pending and raw != status.levels[channel - 1]:
-                    phase = "awaiting confirmation"
-                elif status.ready and raw == status.levels[channel - 1]:
-                    phase = "confirmed in session"
-                else:
-                    phase = "pending send"
-                self.fan_desired_labels[channel].set_text(f"Requested · raw {raw} · {phase}")
-            enabled = bool(custom and not self.snapshot_stale and status.ready
-                           and not status.pending and reason is None)
-            self.fan_sliders[channel].set_sensitive(enabled)
-            self.fan_apply[channel].set_sensitive(enabled and time.monotonic() >= status.cooldown_until
-                                                 and self.fan_desired[channel] != status.levels[channel - 1])
-            self.fan_apply[channel].set_label(t("fans.apply", self.settings.language))
-            if is_vi:
-                slider_tt = (
-                    ("Thử nghiệm: raw bước 10 và 255; không nội suy các mức chưa thử. Quạt 3–4 không có raw 0. "
-                     "Giữ watchdog/nhiệt độ/phục hồi; ba kênh khác giữ 100."
-                     if experimental else "Raw 0–255, không phải % RPM; ngoài 64/100 chưa kiểm chứng. Quạt dừng/nóng sẽ khôi phục. Ba kênh khác giữ 100.")
-                    if enabled else (t_message(reason, "vi") if reason else "Chỉ dùng trong phiên Custom đã được helper xác nhận.")
-                )
-            else:
-                slider_tt = (
-                    ("Trial: raw step 10 and 255; unverified levels not interpolated. Fans 3–4 have no raw 0. "
-                     "Watchdog/thermal safety/recovery preserved; other three channels stay at 100."
-                     if experimental else "Raw 0–255, not % RPM; levels outside 64/100 unverified. Fans stop/overheat triggers recovery. Other three stay at 100.")
-                    if enabled else (t_message(reason, "en") if reason else "Only available in Custom session verified by helper.")
-                )
-            self.fan_sliders[channel].set_tooltip_text(slider_tt)
-
-    def _fan_slider_changed(self, slider, channel):
-        if self._syncing_fan_slider:
-            return
-        raw = min(255, max(0, int(round(slider.get_value()))))
-        if self.fan_client.experimental is True:
-            raw = min(allowed_raw(channel), key=lambda value: (abs(value - raw), -value))
-        self._syncing_fan_slider = True
-        slider.set_value(raw)
-        self._syncing_fan_slider = False
-        self.fan_desired[channel] = raw  # Selecting a value is NOT a hardware write.
-        if self.last_snapshot is not None:
-            self._render_fan_controls(self.last_snapshot)
-
-    def _start_fans(self, _button):
-        is_vi = self.settings.language == "vi"
-        if self.snapshot_stale:
-            self.notify("Dữ liệu phần cứng đã cũ; làm mới thành công trước khi bắt đầu phiên quạt." if is_vi else "Hardware telemetry is stale; refresh telemetry before starting fan session.")
-            return
-        if (self.last_snapshot is None or not self._fan_start_profile_allowed(self.last_snapshot)
-                or self._profile_change_busy()):
-            if self.fan_client.experimental is True:
-                msg = "Chọn Balanced/Performance và chờ thao tác profile hoàn tất trước." if is_vi else "Select Balanced/Performance and wait for profile operation to complete."
-            else:
-                msg = "Chọn Custom và chờ thao tác profile hoàn tất trước." if is_vi else "Select Custom and wait for profile operation to complete."
-            self.notify(msg)
-            return
-        reason = self.fan_client.unavailable_reason
-        if reason:
-            self.notify(t_message(reason, self.settings.language))
-            return
-        if self.fan_confirmation is not None:
-            return
-        root = self.get_root()
-        if root is None:
-            self.notify("Chưa thể xác nhận phiên quạt khi cửa sổ chưa sẵn sàng." if is_vi else "Cannot confirm fan session while window is not ready.")
-            return
-        if is_vi:
-            heading = "Bắt đầu THỬ NGHIỆM giới hạn?" if self.fan_client.experimental is True else "Bắt đầu phiên điều khiển quạt?"
-            body = (
-                ("Chưa chứng nhận production. Chỉ mức lấy mẫu bước 10 và 255; quạt 3–4 cấm raw 0. "
-                 "Helper tự chuyển Custom rồi phục hồi Balanced/Performance. "
-                 if self.fan_client.experimental is True else "Chỉ dùng trong Custom. ") +
-                "Tối đa 60 giây, một kênh khác 100. Raw không phải % RPM. "
-                "Máy từng khựng khi đổi profile. Theo dõi nhiệt độ và dùng Dừng và khôi phục khi cần."
-            )
-            cancel_lbl = "Hủy"
-            start_lbl = "Bắt đầu phiên"
-        else:
-            heading = "Start limited TRIAL?" if self.fan_client.experimental is True else "Start fan control session?"
-            body = (
-                ("Not certified for production. Only step-10 sample points and 255; fans 3–4 prohibit raw 0. "
-                 "Helper manages Custom and restores Balanced/Performance. "
-                 if self.fan_client.experimental is True else "Custom mode only. ") +
-                "Max 60 seconds, one channel differs from 100 at a time. Raw is not % RPM. "
-                "Monitor temperatures and use Stop and restore when needed."
-            )
-            cancel_lbl = "Cancel"
-            start_lbl = "Start Session"
-        dialog = Adw.AlertDialog(heading=heading, body=body)
-        dialog.add_response("cancel", cancel_lbl)
-        dialog.add_response("start", start_lbl)
-        dialog.set_default_response("cancel")
-        dialog.set_close_response("cancel")
-        dialog.connect("response", self._fan_start_confirmed)
-        self.fan_confirmation = dialog
-        dialog.present(root)
-
-    def _fan_start_confirmed(self, _dialog, response):
-        self.fan_confirmation = None
-        if response != "start":
-            if self.last_snapshot is not None:
-                self._render_fan_controls(self.last_snapshot)
-            return
-        if (self.closed or self.last_snapshot is None or not self._fan_start_profile_allowed(self.last_snapshot)
-                or self.snapshot_stale or self._profile_change_busy() or not self.fan_client.available):
-            self.notify("Điều kiện phiên quạt đã thay đổi; không bắt đầu.")
-            return
-        if self.fan_client.start():
-            self._syncing_fan_slider = True
-            for channel, slider in self.fan_sliders.items():
-                self.fan_desired[channel] = 100
-                slider.set_value(100)
-                self.fan_desired_labels[channel].set_text(
-                    "Mức yêu cầu · raw 100 · chưa gửi" if self.settings.language == "vi" else "Requested · raw 100 · pending send"
-                )
-            self._syncing_fan_slider = False
-        else:
-            self.notify(self.fan_client.unavailable_reason or "Chưa thể bắt đầu phiên quạt.")
-
-    def _apply_fan(self, _button, channel):
-        if self.last_snapshot is None or self.last_snapshot.profile.current != "custom" or self.snapshot_stale:
-            self.notify("Cần Custom và dữ liệu phần cứng mới trước khi gửi mức quạt.")
-            return
-        if not self.fan_client.available or not self.fan_client.state.ready:
-            self.notify(self.fan_client.unavailable_reason or "Chưa có phiên quạt đã xác nhận.")
-            return
-        if self.fan_client.experimental is True and not valid_experimental_raw(channel, self.fan_desired.get(channel, 100)):
-            self.notify("Mức raw chưa đạt lấy mẫu hoặc đã lỗi; không gửi lệnh.")
-            return
-        self.fan_client.set_boost(channel, self.fan_desired.get(channel, 100))
-
     def _request_profile(self, _button: Gtk.Button, profile: str) -> None:
         state = self.last_snapshot
         if state is None:
@@ -1539,16 +1183,21 @@ class Dashboard(Gtk.ScrolledWindow):
             self.refresh()
 
     def _profile_finished(self, result: ClientResult | PowerProfileResult) -> None:
+        if self.closed:
+            return
+        if result.ok:
+            self._f17_return_profile = None
         self.notify(result.message)
         self.refresh()
 
     def _profile_change_busy(self) -> bool:
         return (self.profile_client.busy or self.power_client.busy
-                or self.fan_client.state.running or self.max_speed_client.busy)
+                or self.max_speed_client.busy
+                or self._max_speed_holding())
 
     def _set_profile(self, profile: str, callback) -> bool:
-        if self.fan_client.state.running or self.max_speed_client.busy:
-            self.notify("Chờ yêu cầu quạt kết thúc hoặc dừng và khôi phục phiên trước khi đổi profile.")
+        if self.max_speed_client.busy or self._max_speed_holding():
+            self.notify("Chờ yêu cầu quạt kết thúc hoặc dừng giữ Max Speed trước khi đổi profile.")
             return False
         if self.power_client.state.supports_platform_profile(profile):
             return self.power_client.set_platform_profile(profile, callback)
@@ -1593,13 +1242,64 @@ class Dashboard(Gtk.ScrolledWindow):
         else:
             self.pending_preset = None
 
+    def _on_key_pressed(self, _controller, keyval, _keycode, _state) -> bool:
+        if keyval not in PERFORMANCE_SHORTCUT_KEYS:
+            return False
+        if self._f17_down:
+            return True
+        self._f17_down = True
+        self.toggle_performance()
+        return True
+
+    def toggle_performance(self):
+        state = self.last_snapshot
+        current = state.profile.current if state else None
+        is_vi = self.settings.language == "vi"
+        if (self.snapshot_stale or self._f17_read_after or current not in SAFE_PROFILES
+                or current not in state.profile.choices):
+            self.notify("Chưa xác nhận được chế độ hiện tại." if is_vi else "Current profile is unconfirmed.")
+            self.refresh()
+            return
+        target = self._f17_return_profile if current == "performance" else "performance"
+        if target is None:
+            self.notify("Đang ở Hiệu năng." if is_vi else "Performance is already active.")
+            return
+        status = self._profile_status(state, target, False)
+        if not status.enabled:
+            self.notify(status.detail)
+        elif target not in state.profile.choices:
+            self.notify("Chế độ đích không khả dụng." if is_vi else "Target profile unavailable.")
+        else:
+            def finished(result):
+                if self.closed:
+                    return
+                # Ignore snapshots requested before the helper's final read-back.
+                self._f17_read_after = time.monotonic()
+                message = result.message
+                if result.ok and result.final_profile == target:
+                    self._f17_return_profile = current if target == "performance" else None
+                    if self._f17_return_profile:
+                        label = self._profile_label(current)
+                        message = (f"Đã bật Hiệu năng · Nhấn Fn+F1 để về {label}." if is_vi
+                                   else f"Performance enabled · Press Fn+F1 to return to {label}.")
+                self.notify(message)
+                self.refresh()
+            self._set_profile(target, finished)
+
+    def _on_key_released(self, _controller, keyval, _keycode, _state):
+        if keyval in PERFORMANCE_SHORTCUT_KEYS:
+            self._f17_down = False
+
     def _preset_finished(
         self,
         preset: Preset,
         result: ClientResult | PowerProfileResult,
     ) -> None:
         self.pending_preset = None
+        if self.closed:
+            return
         if result.ok:
+            self._f17_return_profile = None
             self._save_settings(
                 replace(self.settings, preferred_preset=preset.key),
                 result.message,
@@ -1664,6 +1364,16 @@ class Dashboard(Gtk.ScrolledWindow):
             for seconds in HISTORY_OPTIONS
         ]
         self._update_string_list(self.history_row.get_model(), history_strings)
+        if hasattr(self, "ac_profile_row"):
+            self._update_string_list(
+                self.ac_profile_row.get_model(),
+                [self._profile_label(p) for p in AC_PROFILE_OPTIONS],
+            )
+        if hasattr(self, "battery_profile_row"):
+            self._update_string_list(
+                self.battery_profile_row.get_model(),
+                [self._profile_label(p) for p in BATTERY_PROFILE_OPTIONS],
+            )
 
     def _sync_preference_rows(self) -> None:
         self._syncing_preferences = True
@@ -1675,10 +1385,39 @@ class Dashboard(Gtk.ScrolledWindow):
             self.animation_row.set_active(self.settings.animate_fans)
             if hasattr(self, "language_row"):
                 self.language_row.set_selected([item[0] for item in LANGUAGE_OPTIONS].index(self.settings.language))
+            if hasattr(self, "auto_power_row"):
+                self.auto_power_row.set_active(self.settings.auto_power_switch)
+                self.ac_profile_row.set_selected(AC_PROFILE_OPTIONS.index(self.settings.ac_profile))
+                self.battery_profile_row.set_selected(BATTERY_PROFILE_OPTIONS.index(self.settings.battery_profile))
+                self.battery_stealth_row.set_active(self.settings.battery_led_stealth)
+                self.anomaly_alerts_row.set_active(self.settings.anomaly_alerts)
+                self.minimize_tray_row.set_active(self.settings.minimize_to_tray)
             if hasattr(self, "led_page") and hasattr(self.led_page, "sync_switch"):
                 self.led_page.sync_switch.set_active(self.settings.sync_profile_lighting)
         finally:
             self._syncing_preferences = False
+
+    def _automation_changed(self, _row, _parameter) -> None:
+        if self._syncing_preferences:
+            return
+        ac_idx = self.ac_profile_row.get_selected()
+        bat_idx = self.battery_profile_row.get_selected()
+        if ac_idx >= len(AC_PROFILE_OPTIONS) or bat_idx >= len(BATTERY_PROFILE_OPTIONS):
+            return
+        selected = replace(
+            self.settings,
+            auto_power_switch=self.auto_power_row.get_active(),
+            ac_profile=AC_PROFILE_OPTIONS[ac_idx],
+            battery_profile=BATTERY_PROFILE_OPTIONS[bat_idx],
+            battery_led_stealth=self.battery_stealth_row.get_active(),
+            anomaly_alerts=self.anomaly_alerts_row.get_active(),
+            minimize_to_tray=self.minimize_tray_row.get_active(),
+        )
+        if selected == self.settings:
+            return
+        msg = "Đã lưu cài đặt tự động hóa & cảnh báo." if selected.language == "vi" else "Automation & alert settings saved."
+        self._save_settings(selected, msg)
+        self._sync_preference_rows()
 
     def _led_profile_sync_toggled(self, switch, _parameter) -> None:
         if self._syncing_preferences:
@@ -1763,6 +1502,25 @@ class Dashboard(Gtk.ScrolledWindow):
 
         if hasattr(self, "modes_heading"):
             self._update_heading(self.modes_heading, t("modes.heading", lang), t("modes.sub", lang))
+        if hasattr(self, "automation_heading"):
+            self._update_heading(
+                self.automation_heading,
+                t("settings.automation_heading", lang),
+                t("settings.automation_sub", lang),
+            )
+            self.auto_power_row.set_title(t("settings.auto_power_title", lang))
+            self.auto_power_row.set_subtitle(t("settings.auto_power_sub", lang))
+            self.ac_profile_row.set_title(t("settings.ac_profile_title", lang))
+            self.ac_profile_row.set_subtitle(t("settings.ac_profile_sub", lang))
+            self.battery_profile_row.set_title(t("settings.battery_profile_title", lang))
+            self.battery_profile_row.set_subtitle(t("settings.battery_profile_sub", lang))
+            self.battery_stealth_row.set_title(t("settings.battery_stealth_title", lang))
+            self.battery_stealth_row.set_subtitle(t("settings.battery_stealth_sub", lang))
+            self.anomaly_alerts_row.set_title(t("settings.anomaly_alerts_title", lang))
+            self.anomaly_alerts_row.set_subtitle(t("settings.anomaly_alerts_sub", lang))
+            self.minimize_tray_row.set_title(t("settings.minimize_tray_title", lang))
+            self.minimize_tray_row.set_subtitle(t("settings.minimize_tray_sub", lang))
+            self._sync_preference_rows()
         if hasattr(self, "overview_heading"):
             self._update_heading(self.overview_heading, t("overview.resources_heading", lang), t("overview.resources_sub", lang))
         if hasattr(self, "fans_heading"):
@@ -1773,7 +1531,8 @@ class Dashboard(Gtk.ScrolledWindow):
             self._update_heading(self.settings_control_heading, t("settings.control_heading", lang), t("settings.control_sub", lang))
 
         if hasattr(self, "settings_group"):
-            self.settings_group.set_description(t("settings.preferences_desc", lang))
+            settings_desc = t("settings.preferences_desc", lang)
+            self.settings_group.set_description(settings_desc or None)
         if hasattr(self, "language_row"):
             self.language_row.set_title(t("settings.language_title", lang))
             self.language_row.set_subtitle(t("settings.language_sub", lang))
@@ -1811,9 +1570,6 @@ class Dashboard(Gtk.ScrolledWindow):
         if hasattr(self, "max_speed_button"):
             self.max_speed_button.set_tooltip_text(t("fans.max_speed_tooltip", lang))
             self.max_speed_button.update_property([Gtk.AccessibleProperty.LABEL], [t("fans.max_speed_acc_label", lang)])
-        if hasattr(self, "recovery_button"):
-            self.recovery_button.set_tooltip_text(t("header.recovery_tooltip", lang))
-            self.recovery_button.update_property([Gtk.AccessibleProperty.LABEL], [t("header.recovery_acc", lang)])
 
         if hasattr(self, "history_chart") and hasattr(self.history_chart, "set_language"):
             self.history_chart.set_language(lang)
@@ -1827,14 +1583,6 @@ class Dashboard(Gtk.ScrolledWindow):
             self.fan_gauges.language = lang
         if hasattr(self, "fan_empty"):
             self.fan_empty.set_text(t("fans.empty", lang))
-        if hasattr(self, "session_title_label"):
-            self.session_title_label.set_text(t("fans.session_title", lang))
-        if hasattr(self, "fan_experimental_label"):
-            self.fan_experimental_label.set_text(t("fans.experimental_toggle", lang))
-        if hasattr(self, "fan_start"):
-            self.fan_start.set_label(t("fans.start_button", lang))
-        if hasattr(self, "fan_stop"):
-            self.fan_stop.set_label(t("fans.stop_button", lang))
         if hasattr(self, "profile_toggle"):
             self.profile_toggle.set_label(t("modes.advanced_toggle", lang))
 
@@ -1980,6 +1728,32 @@ button.nitro-boost .nitro-subtitle { font-family: monospace; font-size: 10px; fo
   100% { box-shadow: inset 0 0 0 6px alpha(@accent_color, .13), 0 0 0 5px alpha(@accent_color, .12), 0 0 18px alpha(@accent_color, .24); }
 }
 button.nitro-motion { animation: nitro-pulse 2.4s ease-in-out infinite; }
+@keyframes nitro-charging-pulse {
+  0% { box-shadow: inset 0 0 18px alpha(@accent_color, .35), 0 0 0 6px alpha(@accent_color, .22), 0 0 28px alpha(@accent_color, .55); }
+  50% { box-shadow: inset 0 0 28px alpha(white, .32), 0 0 0 11px alpha(@accent_color, .14), 0 0 46px alpha(@accent_color, .88); }
+  100% { box-shadow: inset 0 0 18px alpha(@accent_color, .35), 0 0 0 6px alpha(@accent_color, .22), 0 0 28px alpha(@accent_color, .55); }
+}
+button.nitro-charging {
+  border-color: white;
+  background: radial-gradient(circle, mix(@accent_bg_color, white, .18), shade(@accent_bg_color, .45));
+  box-shadow: inset 0 0 22px alpha(@accent_color, .40), 0 0 0 7px alpha(@accent_color, .22), 0 0 34px alpha(@accent_color, .65);
+}
+button.nitro-charging.nitro-motion {
+  animation: nitro-charging-pulse .75s ease-in-out infinite;
+}
+button.nitro-charging .nitro-bolt { color: white; }
+button.nitro-charging .nitro-subtitle { color: white; }
+@keyframes nitro-locked-pulse {
+  0% { box-shadow: inset 0 0 18px alpha(@accent_color, .38), 0 0 0 6px alpha(@accent_color, .26), 0 0 26px alpha(@accent_color, .60); }
+  50% { box-shadow: inset 0 0 28px alpha(white, .28), 0 0 0 12px alpha(@accent_color, .16), 0 0 48px alpha(@accent_color, .90); }
+  100% { box-shadow: inset 0 0 18px alpha(@accent_color, .38), 0 0 0 6px alpha(@accent_color, .26), 0 0 26px alpha(@accent_color, .60); }
+}
+button.nitro-locked {
+  border-color: white;
+  background: radial-gradient(circle, mix(@accent_bg_color, white, .24), shade(@accent_bg_color, .52));
+  animation: nitro-locked-pulse 1.1s ease-in-out infinite;
+}
+button.nitro-locked .nitro-bolt { color: white; }
 button.nitro-boost:hover {
   border-color: mix(@accent_color, white, .4);
   background: linear-gradient(155deg, @accent_bg_color, shade(@accent_bg_color, .6));
@@ -2057,6 +1831,7 @@ class MainWindow(Adw.ApplicationWindow):
         super().__init__(application=application)
         self.add_css_class("gaming-window")
         self.set_title("Alienware Control Center")
+        self.set_icon_name(APP_ICON_NAME)
         self.set_default_size(1080, 800)
         self.set_size_request(480, 520)
 
@@ -2069,6 +1844,85 @@ class MainWindow(Adw.ApplicationWindow):
             overlay.add_toast(Adw.Toast.new(t_message(message, lang)))
 
         dashboard = Dashboard(backend, notify)
+        self.dashboard = dashboard
+        self._quitting = False
+
+        def send_desktop_alert(alert_id: str, title_text: str, body_text: str) -> None:
+            app = self.get_application()
+            if app is None:
+                return
+            notification = Gio.Notification.new(title_text)
+            notification.set_body(body_text)
+            notification.set_priority(Gio.NotificationPriority.HIGH)
+            try:
+                app.send_notification(f"awcc-{alert_id}", notification)
+            except GLib.Error:
+                pass
+
+        dashboard.on_desktop_alert = send_desktop_alert
+
+        def toggle_window() -> None:
+            if self.get_visible():
+                self.set_visible(False)
+            else:
+                self.set_visible(True)
+                self.present()
+
+        def quit_app() -> None:
+            self._quitting = True
+            self.tray.stop()
+            dashboard.close()
+            app = self.get_application()
+            if app is not None:
+                app.quit()
+            else:
+                self.close()
+
+        self.tray = TrayIndicator(
+            on_toggle_window=toggle_window,
+            on_select_profile=dashboard._request_profile_from_tray,
+            on_boost=lambda: dashboard._request_max_speed(None),
+            on_stealth_led=lambda: dashboard.led_page._blackout_all() if hasattr(dashboard, "led_page") else None,
+            on_quit=quit_app,
+            icon_name=APP_ICON_NAME,
+            lang=dashboard.settings.language,
+        )
+        self.tray.start()
+        dashboard.on_tray_update = self.tray.update
+        if dashboard.last_snapshot is not None:
+            bar_label, summary = dashboard._format_tray_telemetry(
+                dashboard.last_snapshot,
+                dashboard.resources,
+                stale=dashboard.snapshot_stale,
+                lang=dashboard.settings.language,
+            )
+            self.tray.update(
+                label=bar_label,
+                summary=summary,
+                profile=dashboard.last_snapshot.profile.current,
+                lang=dashboard.settings.language,
+            )
+
+        def on_close_request(*_args) -> bool:
+            if not self._quitting and dashboard.settings.minimize_to_tray and self.tray.active:
+                self.set_visible(False)
+                return True
+            self.tray.stop()
+            return dashboard.close()
+
+        self.global_shortcut = GlobalShortcut(self.get_display(), PERFORMANCE_SHORTCUT_KEYS,
+                                              dashboard.toggle_performance)
+        self.connect("unrealize", lambda *_: self.global_shortcut.close())
+        shortcut_controller = Gtk.EventControllerKey()
+        shortcut_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        shortcut_controller.connect("key-pressed", dashboard._on_key_pressed)
+        shortcut_controller.connect("key-released", dashboard._on_key_released)
+        def reset_shortcut_on_blur(window, _property):
+            if not window.is_active():
+                dashboard._f17_down = False
+
+        self.connect("notify::is-active", reset_shortcut_on_blur)
+        self.add_controller(shortcut_controller)
         title = Adw.WindowTitle(
             title="Alienware Control Center",
             subtitle=t("window.subtitle", dashboard.settings.language),
@@ -2085,8 +1939,7 @@ class MainWindow(Adw.ApplicationWindow):
         header.pack_end(refresh)
         dashboard.window_title_widget = title
         dashboard.header_refresh_button = refresh
-        header.pack_start(dashboard.recovery_button)
-        self.connect("close-request", lambda *_args: dashboard.close())
+        self.connect("close-request", on_close_request)
         refresh.connect("clicked", lambda _button: dashboard.refresh())
         overlay.set_child(dashboard)
         toolbar.add_top_bar(header)
