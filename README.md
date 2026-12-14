@@ -1,10 +1,21 @@
 # Alienware Control Center for Linux
 
+[![CI](https://github.com/tchnit/AWCC-Ubuntu/actions/workflows/ci.yml/badge.svg)](https://github.com/tchnit/AWCC-Ubuntu/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3%2B-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](pyproject.toml)
 [![GTK 4 / libadwaita](https://img.shields.io/badge/UI-GTK%204%20%2F%20libadwaita-4A86CF.svg)](https://gnome.pages.gitlab.gnome.org/libadwaita/)
 
 A native GTK 4 / libadwaita control center for the **Alienware x17 R1** on Ubuntu Linux. It provides live hardware telemetry, thermal profile management, AlienFX RGB lighting control, and desktop tray/hotkey integration while keeping all privileged hardware writes isolated behind audited PolicyKit helpers.
+
+## Screenshots
+
+| Overview & Live Telemetry | AlienFX Lighting Studio |
+| :---: | :---: |
+| ![Overview & Live Telemetry](docs/assets/dashboard.png) | ![AlienFX Lighting Studio](docs/assets/alienfx.png) |
+
+| Thermal Profiles | Fan Monitoring & BOOST |
+| :---: | :---: |
+| ![Thermal Profiles](docs/assets/modes.png) | ![Fan Monitoring & BOOST](docs/assets/fans.png) |
 
 ---
 
@@ -35,6 +46,11 @@ A native GTK 4 / libadwaita control center for the **Alienware x17 R1** on Ubunt
 
 ## Hardware Support & Safety Boundaries
 
+| Model | Telemetry | Profiles & BOOST | AlienFX Lighting | Status |
+| :--- | :---: | :---: | :---: | :--- |
+| **Alienware x17 R1** (BIOS 1.27.0) | Verified | Verified | Verified (`0d62:babc` + `187c:0550`) | Primary target |
+| Other Alienware / Dell G-Series | Read-only (best effort) | Fail-closed | Fail-closed | [Submit hardware diagnostics](https://github.com/tchnit/AWCC-Ubuntu/issues/new?template=hardware_support.yml) |
+
 - **Target hardware:** Developed and tested on **Alienware x17 R1 (BIOS 1.27.0)** running Ubuntu. Privileged helpers validate DMI model/BIOS, USB paths, and HID report descriptors before issuing writes, and fail closed on unrecognized hardware.
 - **Production manual fan control is closed by default:** Custom manual fan-write sessions remain gated behind `fan_deployment_reason()` and require a root-owned hardware verification record (`fan-control-verified.json`) that is not shipped with this repository. Unit tests and successful builds do not constitute hardware safety validation.
 - **Strict privilege separation:** The GTK application always runs as a regular user. Privileged operations execute through narrow PolicyKit (`pkexec`) wrappers under `/usr/libexec/` whose ownership, permissions, and SHA-256 payload digests are verified by the client before dispatch.
@@ -47,7 +63,7 @@ A native GTK 4 / libadwaita control center for the **Alienware x17 R1** on Ubunt
 - **Runtime:** Python 3.12+
 - **System packages:**
   ```bash
-  sudo apt install python3-gi python3-cairo python3-venv gir1.2-gtk-4.0 gir1.2-adw-1
+  sudo apt install python3-gi python3-gi-cairo python3-cairo python3-venv python3-pip python3-setuptools python3-wheel gir1.2-gtk-4.0 gir1.2-adw-1
   ```
 - **Optional:** `power-profiles-daemon` (for standard power-profile routing), `nvidia-smi` (for NVIDIA GPU telemetry), Ubuntu AppIndicators extension (for system tray and top-bar readout).
 
@@ -149,6 +165,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -B -m unittest discover -s test
 ## Documentation
 
 - [Architecture Overview](docs/ARCHITECTURE.md)
+- [Contributing Guide](CONTRIBUTING.md)
 - [Project Status](PROJECT_STATUS.md)
 - [Roadmap & Historical Reports](docs/ROADMAP.md)
 - [Task Log](TASK_LOG.md)

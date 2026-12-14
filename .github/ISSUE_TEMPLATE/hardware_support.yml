@@ -1,0 +1,64 @@
+name: Hardware Support Request
+description: Submit read-only hardware diagnostics to help add support for another Alienware or Dell G-Series model
+title: "[Hardware]: "
+labels: ["hardware-support"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Want support for your Alienware or Dell G-Series laptop?
+        Run the **read-only** commands below and paste the output here. None of these commands modify hardware state or require root privileges.
+
+  - type: input
+    id: model
+    attributes:
+      label: Laptop Model
+      placeholder: e.g. Alienware m16 R2 / x15 R2 / Dell G15 5530
+    validations:
+      required: true
+
+  - type: textarea
+    id: dmi
+    attributes:
+      label: DMI Model, BIOS & Kernel
+      description: |
+        Run:
+        ```bash
+        cat /sys/class/dmi/id/product_name /sys/class/dmi/id/bios_version
+        uname -a
+        ```
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: sensors
+    attributes:
+      label: Platform Profile & hwmon Sensors
+      description: |
+        Run:
+        ```bash
+        cat /sys/firmware/acpi/platform_profile_choices 2>/dev/null || echo "none"
+        grep -H . /sys/class/hwmon/hwmon*/name 2>/dev/null
+        ```
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: usb_led
+    attributes:
+      label: AlienFX / Keyboard USB & HID Devices
+      description: |
+        Run:
+        ```bash
+        lsusb | grep -iE 'alien|dell|darfon|187c|0d62' || true
+        python3 -B tools/check-led-devices.py
+        ```
+      render: shell
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional Notes
+      description: Does telemetry or profile switching already work when running `./run.sh`?
