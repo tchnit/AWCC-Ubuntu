@@ -396,6 +396,25 @@ class DashboardControlTests(unittest.TestCase):
         self.dashboard.language_row.set_selected(0)  # Back to Vietnamese
         self.assertIn("cắm hoặc rút sạc", self.dashboard.auto_power_row.get_subtitle())
 
+    def test_new_hot_sample_after_expired_snapshot_starts_new_interval(self):
+        now = [0.0]
+        monitor = self.dashboard.anomaly_monitor
+        monitor.reset()
+        monitor.clock = lambda: now[0]
+        hot = replace(self.state, temperatures=(Temperature(1, "CPU", 96, "fixture"),))
+        self.dashboard.on_desktop_alert = Mock()
+        def deliver():
+            fresh = replace(hot, captured_at=datetime.now().astimezone())
+            self.dashboard._snapshot_ready(DashboardSnapshot(fresh, self.resources.read()))
+        deliver()
+        now[0] = 15
+        self.dashboard.snapshot_deadline = 0
+        deliver()
+        self.dashboard.on_desktop_alert.assert_not_called()
+        now[0] = 25
+        deliver()
+        self.dashboard.on_desktop_alert.assert_called_once()
+
     def test_anomaly_alert_triggers_desktop_callback(self):
         desktop_alerts = []
         self.dashboard.on_desktop_alert = lambda code, title, body: desktop_alerts.append((code, title, body))
@@ -700,10 +719,10 @@ class DashboardControlTests(unittest.TestCase):
         self.assert_no_hardware_requests()
 
     def test_refresh_preserves_control_and_sensor_widgets(self):
-        card = self.profile_card("Cân bằng")
+        card = self.preset_card("Cân bằng")
         sensor_card = next(iter(self.dashboard.sensor_cards.values()))
         self.dashboard.refresh()
-        self.assertIs(self.profile_card("Cân bằng"), card)
+        self.assertIs(self.preset_card("Cân bằng"), card)
         self.assertIs(next(iter(self.dashboard.sensor_cards.values())), sensor_card)
 
     def test_resource_charts_share_history_without_extra_reads_or_writes(self):
@@ -845,15 +864,8 @@ class DashboardControlTests(unittest.TestCase):
         self.assert_no_hardware_requests()
 
     def test_chart_reuses_scroll_texture_and_invalidates_for_data_and_style(self):
-        window = Gtk.Window()
-        window.set_default_size(480, 520)
-        window.set_child(self.dashboard)
-        self.addCleanup(window.destroy)
-        window.present()
-        loop = GLib.MainLoop()
-        GLib.timeout_add(250, lambda: loop.quit() or False)
-        loop.run()
         chart = self.dashboard.history_chart.charts["cpu"]
+        chart.plot.allocate(480, 150, -1, None)
         chart.refresh(False)
         with patch.object(chart.plot, "render", wraps=chart.plot.render) as render:
             for _ in range(20):
@@ -868,7 +880,7 @@ class DashboardControlTests(unittest.TestCase):
             settings = Gtk.Settings.get_default()
             dpi = settings.get_property("gtk-xft-dpi")
             self.addCleanup(settings.set_property, "gtk-xft-dpi", dpi)
-            settings.set_property("gtk-xft-dpi", 144 * 1024)
+            settings.set_property("gtk-xft-dpi", (120 if dpi == 144 * 1024 else 144) * 1024)
             chart.plot.do_snapshot(Gtk.Snapshot())
             self.assertEqual(render.call_count, 4)
         self.assert_no_hardware_requests()
@@ -908,12 +920,12 @@ class DashboardControlTests(unittest.TestCase):
         self.dashboard._snapshot_failed("reader timeout")
         self.assertIn("có thể đã cũ", self.dashboard.data_status_label.get_text())
         self.assertIn("Không đọc được dữ liệu mới", self.dashboard.banner.get_title())
-        self.assertFalse(self.button(self.profile_card("Yên tĩnh")).get_sensitive())
-        self.assertIn("đã cũ", self.button(self.profile_card("Yên tĩnh")).get_tooltip_text())
+        self.assertFalse(self.button(self.preset_card("Yên tĩnh")).get_sensitive())
+        self.assertIn("đã cũ", self.button(self.preset_card("Yên tĩnh")).get_tooltip_text())
         self.dashboard.refresh()
         self.assertIn("Cập nhật", self.dashboard.data_status_label.get_text())
         self.assertNotIn("Không đọc được dữ liệu mới", self.dashboard.banner.get_title())
-        self.assertTrue(self.button(self.profile_card("Yên tĩnh")).get_sensitive())
+        self.assertTrue(self.button(self.preset_card("Yên tĩnh")).get_sensitive())
 
     def test_blocked_reader_expires_data_and_profile_callbacks_without_an_error(self):
         self.dashboard.poller = Mock()
@@ -923,7 +935,7 @@ class DashboardControlTests(unittest.TestCase):
             self.dashboard._request_preset(None, PRESETS_BY_KEY["performance"])
             self.assertTrue(self.dashboard.snapshot_stale)
             self.assertIn("có thể đã cũ", self.dashboard.data_status_label.get_text())
-            self.assertFalse(self.button(self.profile_card("Yên tĩnh")).get_sensitive())
+            self.assertFalse(self.button(self.preset_card("Yên tĩnh")).get_sensitive())
         self.assert_no_hardware_requests()
         self.dashboard.poller.request.assert_called()
 
@@ -932,10 +944,10 @@ class DashboardControlTests(unittest.TestCase):
         self.dashboard._snapshot_ready(DashboardSnapshot(old, self.resources.read()))
         self.assertTrue(self.dashboard.snapshot_stale)
         self.assertIn("có thể đã cũ", self.dashboard.data_status_label.get_text())
-        self.assertFalse(self.button(self.profile_card("Yên tĩnh")).get_sensitive())
+        self.assertFalse(self.button(self.preset_card("Yên tĩnh")).get_sensitive())
         self.dashboard.refresh()
         self.assertFalse(self.dashboard.snapshot_stale)
-        self.assertTrue(self.button(self.profile_card("Yên tĩnh")).get_sensitive())
+        self.assertTrue(self.button(self.preset_card("Yên tĩnh")).get_sensitive())
         self.assert_no_hardware_requests()
 
     def test_subsecond_refresh_uses_millisecond_timer_without_extra_reads(self):
@@ -1145,7 +1157,6 @@ class DashboardControlTests(unittest.TestCase):
 
     def test_tab_skips_read_only_cards_and_keeps_button_focus_after_refresh(self):
         self.dashboard.sections.set_visible_child_name("modes")
-        self.dashboard.profile_toggle.set_active(True)
         window = Gtk.Window()
         window.set_default_size(1080, 800)
         window.set_child(self.dashboard)
@@ -1156,8 +1167,6 @@ class DashboardControlTests(unittest.TestCase):
         loop.run()
         window.set_focus(None)
         expected = [self.button(card) for card in self.dashboard.preset_cards.values()]
-        expected += [self.dashboard.profile_toggle]
-        expected += [self.button(card) for card in self.dashboard.profile_cards.values()]
         for button in expected:
             self.assertTrue(window.child_focus(Gtk.DirectionType.TAB_FORWARD))
             self.assertIs(window.get_focus(), button)
@@ -1176,7 +1185,6 @@ class DashboardControlTests(unittest.TestCase):
         self.assert_no_hardware_requests()
 
     def test_minimum_window_fits_large_text_in_all_sections(self):
-        self.dashboard.profile_toggle.set_active(True)
         settings = Gtk.Settings.get_default()
         dpi = settings.get_property("gtk-xft-dpi")
         self.addCleanup(settings.set_property, "gtk-xft-dpi", dpi)
@@ -1210,10 +1218,7 @@ class DashboardControlTests(unittest.TestCase):
         window.set_default_size(500, 700)
         window.set_child(self.dashboard)
         self.addCleanup(window.destroy)
-        window.present()
-        loop = GLib.MainLoop()
-        GLib.timeout_add(250, lambda: loop.quit() or False)
-        loop.run()
+        self.dashboard.allocate(500, 700, -1, None)
         children = [widget for widget in descendants(self.dashboard.metrics)
                     if isinstance(widget, Gtk.FlowBoxChild)]
         bounds = [child.compute_bounds(self.dashboard.metrics)[1] for child in children[:3]]
@@ -1224,13 +1229,14 @@ class DashboardControlTests(unittest.TestCase):
 
     def test_narrow_layout_and_empty_states_keep_controls_explained(self):
         self.assertEqual(self.dashboard.metrics.get_min_children_per_line(), 1)
-        self.assertEqual(self.dashboard.profile_box.get_min_children_per_line(), 1)
+        self.assertEqual(self.dashboard.preset_box.get_min_children_per_line(), 1)
         self.backend.snapshot.return_value = replace(
             self.state, awcc_fans=(), fans=(),
             profile=replace(self.state.profile, choices=()),
         )
         self.dashboard.refresh()
-        self.assertTrue(self.dashboard.profile_empty.get_visible())
+        self.assertFalse(self.button(self.preset_card("Yên tĩnh")).get_sensitive())
+        self.assertTrue(self.preset_card("Yên tĩnh").status_widgets[2].get_visible())
         self.assertIsNone(self.dashboard.fan_list.get_row_at_index(0))
         self.assertTrue(self.dashboard.fan_empty.get_visible())
         self.assert_no_hardware_requests()
@@ -1322,13 +1328,6 @@ class DashboardControlTests(unittest.TestCase):
             dashboard.close()
             release.set()
 
-    def profile_card(self, title):
-        for card in cards(self.dashboard.profile_box):
-            labels = [w.get_label() for w in descendants(card) if isinstance(w, Gtk.Label)]
-            if title in labels:
-                return card
-        self.fail(f"No profile card {title}")
-
     def preset_card(self, title):
         for card in cards(self.dashboard.preset_box):
             labels = [w.get_label() for w in descendants(card) if isinstance(w, Gtk.Label)]
@@ -1345,37 +1344,47 @@ class DashboardControlTests(unittest.TestCase):
         self.power.set_platform_profile.assert_not_called()
 
     def test_current_profile_is_highlighted_and_clickable_without_write(self) -> None:
-        card = self.profile_card("Cân bằng")
+        self.dashboard._request_preset(self.button(self.preset_card("Cân bằng")), PRESETS_BY_KEY["balanced"])
+        card = self.preset_card("Cân bằng")
         button = self.button(card)
         self.assertTrue(card.has_css_class("control-selected"))
         self.assertTrue(button.get_sensitive())
         self.assertTrue(button.get_active())
         button.emit("clicked")
         self.assert_no_hardware_requests()
-        self.assertTrue(self.button(self.profile_card("Cân bằng")).get_active())
+        self.assertTrue(self.button(self.preset_card("Cân bằng")).get_active())
 
     def test_failed_profile_shows_readable_reason_outside_disabled_button(self) -> None:
-        self.backend.snapshot.return_value = replace(self.state,bios_version="1.28.0")
+        self.backend.snapshot.return_value = replace(self.state, bios_version="1.28.0")
         self.dashboard.refresh()
-        card = self.profile_card("Custom (thermal)")
+        status = self.dashboard._profile_status(self.backend.snapshot.return_value, "custom", False)
+        self.assertFalse(status.enabled)
+        self.assertEqual(status.label, "Bị khóa")
+        self.assertIn("chưa được kiểm chứng", status.detail)
+
+        self.backend.snapshot.return_value = self.state
+        self.power.state = PowerProfilesState()
+        self.power.refresh.return_value = self.power.state
+        self.dashboard.refresh()
+        card = self.preset_card("Hiệu năng")
         self.assertTrue(card.get_sensitive())
         self.assertFalse(self.button(card).get_sensitive())
         labels = [w.get_label() for w in descendants(card) if isinstance(w, Gtk.Label)]
         self.assertIn("Bị khóa", labels)
-        self.assertTrue(any("chưa được kiểm chứng" in text for text in labels))
+        self.assertTrue(any("power-profiles-daemon" in text for text in labels))
 
     def test_verified_balanced_performance_uses_helper(self) -> None:
-        card = self.profile_card("Cân bằng+")
-        self.assertTrue(self.button(card).get_sensitive())
-        self.button(card).emit("clicked")
-        self.assertEqual(self.profile.set_profile.call_args.args[0],"balanced-performance")
+        status = self.dashboard._profile_status(self.state, "balanced-performance", False)
+        self.assertTrue(status.enabled)
+        self.dashboard._request_profile(None, "balanced-performance")
+        self.assertEqual(self.profile.set_profile.call_args.args[0], "balanced-performance")
         self.power.set_platform_profile.assert_not_called()
 
     def test_low_power_is_enabled_and_uses_ppd(self):
-        card=self.profile_card("Tiết kiệm")
+        card = self.preset_card("Tiết kiệm")
         self.assertTrue(self.button(card).get_sensitive())
         self.button(card).emit("clicked")
-        self.assertEqual(self.power.set_platform_profile.call_args.args[0],"low-power")
+        self.assertEqual(self.power.set_platform_profile.call_args.args[0], "low-power")
 
     def test_ppd_transport_requires_the_current_privileged_payload(self):
         self.power.available = False
@@ -1388,14 +1397,14 @@ class DashboardControlTests(unittest.TestCase):
         self.profile.set_profile.assert_not_called()
 
     def test_custom_is_enabled_as_thermal_not_manual_fan(self):
-        card=self.profile_card("Custom (thermal)")
-        self.assertTrue(self.button(card).get_sensitive())
-        self.assertIn("Custom (thermal)", self.button(card).get_tooltip_text())
-        self.button(card).emit("clicked")
-        self.assertEqual(self.profile.set_profile.call_args.args[0],"custom")
+        status = self.dashboard._profile_status(self.state, "custom", False)
+        self.assertTrue(status.enabled)
+        self.assertEqual(self.dashboard._profile_label("custom"), "Custom (thermal)")
+        self.dashboard._request_profile(None, "custom")
+        self.assertEqual(self.profile.set_profile.call_args.args[0], "custom")
 
     def test_daemon_managed_performance_uses_ppd(self) -> None:
-        card = self.profile_card("Hiệu năng")
+        card = self.preset_card("Hiệu năng")
         button = self.button(card)
         self.assertTrue(button.get_sensitive())
         self.assertIn("Hiệu năng", button.get_tooltip_text())
@@ -1404,7 +1413,7 @@ class DashboardControlTests(unittest.TestCase):
         self.profile.set_profile.assert_not_called()
 
     def test_daemon_unmanaged_profile_uses_helper(self) -> None:
-        card = self.profile_card("Yên tĩnh")
+        card = self.preset_card("Yên tĩnh")
         self.assertTrue(self.button(card).get_sensitive())
         self.assertIn("Yên tĩnh", self.button(card).get_tooltip_text())
         self.button(card).emit("clicked")
@@ -1490,6 +1499,8 @@ class DashboardControlTests(unittest.TestCase):
         shortcut._key(2, 195, 1)
         activate.assert_called_once()
         remap(201)
+        shortcut._key(34, 0, 0)
+        self.assertEqual(shortcut.grabbed, {201})
         shortcut._key(2, 195, 2)
         activate.assert_called_once()
         self.assertEqual(shortcut.grabbed, {201})
@@ -1599,7 +1610,7 @@ class DashboardControlTests(unittest.TestCase):
     def test_daemon_unmanaged_profile_without_helper_is_unavailable(self) -> None:
         self.profile.unavailable_reason = "Privileged helper chưa khả dụng."
         self.dashboard.refresh()
-        card = self.profile_card("Cân bằng+")
+        card = self.preset_card("Yên tĩnh")
         self.assertFalse(self.button(card).get_sensitive())
         self.assertIn("helper", self.button(card).get_tooltip_text())
 
@@ -1612,7 +1623,7 @@ class DashboardControlTests(unittest.TestCase):
         )
         self.dashboard.refresh()
 
-        card = self.profile_card("Yên tĩnh")
+        card = self.preset_card("Yên tĩnh")
         self.assertFalse(self.button(card).get_sensitive())
         labels = [w.get_label() for w in descendants(card) if isinstance(w, Gtk.Label)]
         self.assertTrue(any("awccd" in text for text in labels))
@@ -1663,8 +1674,7 @@ class DashboardControlTests(unittest.TestCase):
         self.assert_no_hardware_requests()
 
     def test_navigation_stays_pinned_and_switch_cancels_old_scroll_restore(self):
-        self.dashboard.sections.set_visible_child_name("modes")
-        self.dashboard.profile_toggle.set_active(True)
+        self.dashboard.sections.set_visible_child_name("overview")
         window = Gtk.Window()
         window.set_default_size(480, 520)
         shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -1721,7 +1731,7 @@ class DashboardControlTests(unittest.TestCase):
                 self.max_speed.holding = holding
                 self.max_speed.busy = not holding
                 self.dashboard.refresh()
-                for card in (self.profile_card("Cân bằng"), self.preset_card("Yên tĩnh")):
+                for card in (self.preset_card("Cân bằng"), self.preset_card("Yên tĩnh")):
                     button = self.button(card)
                     self.assertFalse(button.get_sensitive())
                     self.assertIn("Max Speed", button.get_tooltip_text())
@@ -1737,7 +1747,7 @@ class DashboardControlTests(unittest.TestCase):
     def test_busy_is_visible_and_disabled(self) -> None:
         self.power.busy = True
         self.dashboard.refresh()
-        card = self.profile_card("Cân bằng")
+        card = self.preset_card("Cân bằng")
         self.assertFalse(self.button(card).get_sensitive())
         self.assertIn("Đang chuyển profile", self.button(card).get_tooltip_text())
         self.assertNotIn("khựng", self.button(card).get_tooltip_text())
@@ -1788,7 +1798,7 @@ class DashboardControlTests(unittest.TestCase):
         self.profile.unavailable_reason = "Privileged helper chưa khả dụng."
         self.backend.snapshot.return_value = replace(self.state, bios_version="1.28.0")
         self.dashboard.refresh()
-        card = self.profile_card("Hiệu năng")
+        card = self.preset_card("Hiệu năng")
         self.assertTrue(card.has_css_class("control-unavailable"))
         self.assertFalse(self.button(card).get_sensitive())
         self.assertIn("helper", self.button(card).get_tooltip_text())
@@ -1799,9 +1809,22 @@ class DashboardControlTests(unittest.TestCase):
         self.power.state = PowerProfilesState()
         self.power.refresh.return_value = self.power.state
         self.dashboard.refresh()
-        card = self.profile_card("Hiệu năng")
+        card = self.preset_card("Hiệu năng")
         self.assertFalse(self.button(card).get_sensitive())
         self.assertIn("fallback privileged helper", self.button(card).get_tooltip_text())
+
+    def test_advanced_thermal_profiles_section_is_not_rendered(self) -> None:
+        self.assertFalse(hasattr(self.dashboard, "profile_toggle"))
+        self.assertFalse(hasattr(self.dashboard, "profile_revealer"))
+        self.assertFalse(hasattr(self.dashboard, "profile_box"))
+        self.assertFalse(hasattr(self.dashboard, "profile_cards"))
+        labels = [
+            widget.get_label()
+            for widget in descendants(self.dashboard)
+            if isinstance(widget, Gtk.Label)
+        ]
+        self.assertNotIn("Tất cả hồ sơ nhiệt · tùy chọn nâng cao", labels)
+        self.assertNotIn("All thermal profiles · advanced options", labels)
 
     def test_default_dashboard_shares_single_nvidia_query_per_snapshot(self) -> None:
         backend = HardwareBackend(Path(self.temp.name))
@@ -1941,3 +1964,24 @@ class DashboardControlTests(unittest.TestCase):
             ring.do_snapshot(snap3)
             self.assertIsNotNone(ring._cached_texture)
             self.assertIsNot(ring._cached_texture, cached_tex)
+
+    def test_low_power_preset_card_routes_via_ppd_and_blocks_without_ppd(self) -> None:
+        card = self.dashboard.preset_cards["low-power"]
+        self.assertEqual(card.title_label.get_text(), "Tiết kiệm")
+        self.assertTrue(self.button(card).get_sensitive())
+
+        self.dashboard._request_preset(self.button(card), PRESETS_BY_KEY["low-power"])
+        self.power.set_platform_profile.assert_called_once()
+        self.assertEqual(self.power.set_platform_profile.call_args.args[0], "low-power")
+        self.profile.set_profile.assert_not_called()
+
+        # Without PPD advertising power-saver on x17 R1 BIOS 1.27.0, the card stays blocked with its reason visible.
+        self.power.set_platform_profile.reset_mock()
+        self.dashboard.pending_preset = None
+        self.power.state = PowerProfilesState(True, "balanced", ("balanced", "performance"))
+        self.power.refresh.return_value = self.power.state
+        self.dashboard.refresh()
+        self.assertFalse(self.button(card).get_sensitive())
+        reason_label = card.status_widgets[2]
+        self.assertTrue(reason_label.get_visible())
+        self.assertIn("power-profiles-daemon", reason_label.get_text())

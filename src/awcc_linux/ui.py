@@ -91,15 +91,17 @@ SNAPSHOT_MAX_AGE_SECONDS = 10
 
 PRESET_DESCRIPTIONS = {
     "auto": "Giữ lựa chọn hiện tại của hệ thống.",
-    "balanced": "Dùng hằng ngày, cân bằng hiệu năng và tiếng quạt.",
+    "low-power": "Tiết kiệm pin, giảm điện năng và giữ máy mát mẻ.",
     "quiet": "Ưu tiên máy chạy êm khi làm việc nhẹ.",
+    "balanced": "Dùng hằng ngày, cân bằng hiệu năng và tiếng quạt.",
     "performance": "Ưu tiên hiệu năng cho công việc nặng.",
 }
 
 PRESET_DESCRIPTIONS_EN = {
     "auto": "Keep current system selection.",
-    "balanced": "Everyday use, balanced performance and fan acoustics.",
+    "low-power": "Save battery, lower power draw, and keep thermals cool.",
     "quiet": "Prioritize quiet operation for light workloads.",
+    "balanced": "Everyday use, balanced performance and fan acoustics.",
     "performance": "Prioritize performance for heavy workloads.",
 }
 
@@ -181,7 +183,6 @@ class Dashboard(Gtk.ScrolledWindow):
         self.resources = ResourceMetrics()
         self.poller = SnapshotPoller(self._read_snapshot, GLib.idle_add)
         self.preset_cards: dict = {}
-        self.profile_cards: dict = {}
         self.fan_rows: dict = {}
         self.sensor_cards: dict[str, MetricCard] = {}
         self.closed = False
@@ -295,11 +296,6 @@ class Dashboard(Gtk.ScrolledWindow):
         self.get_vadjustment().set_value(0)
         self.page_title.set_text(stack.get_page(stack.get_visible_child()).get_title())
 
-    def _profile_details_toggled(self, button: Gtk.ToggleButton) -> None:
-        expanded = button.get_active()
-        self.profile_revealer.set_reveal_child(expanded)
-        button.update_state([Gtk.AccessibleState.EXPANDED], [int(expanded)])
-
     @staticmethod
     def _section_title(title: str, subtitle: str) -> Gtk.Box:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
@@ -346,7 +342,7 @@ class Dashboard(Gtk.ScrolledWindow):
         if description:
             text = Gtk.Label(label=description, xalign=0)
             text.set_wrap(True)
-            text.set_max_width_chars(22)
+            text.set_max_width_chars(18)
             text.add_css_class("dim-label")
             text.set_vexpand(True)
             text.set_valign(Gtk.Align.START)
@@ -359,7 +355,7 @@ class Dashboard(Gtk.ScrolledWindow):
         card.append(badge)
         reason = Gtk.Label(xalign=0)
         reason.set_wrap(True)
-        reason.set_max_width_chars(22)
+        reason.set_max_width_chars(18)
         reason.set_vexpand(True)
         reason.set_valign(Gtk.Align.START)
         card.append(reason)
@@ -510,6 +506,12 @@ class Dashboard(Gtk.ScrolledWindow):
         if profile and blocked is None:
             if profile not in SAFE_PROFILES:
                 blocked = "Profile chưa được policy cho phép."
+            elif profile not in state.profile.choices:
+                blocked = (
+                    "Firmware không công bố chế độ này."
+                    if self.settings.language == "vi"
+                    else "Firmware does not advertise this profile."
+                )
         detail = ""
         reason = None
         if not record_only:
@@ -567,6 +569,8 @@ class Dashboard(Gtk.ScrolledWindow):
         if self.closed:
             return
         scroll_anchor = self._scroll_anchor()
+        if self.last_snapshot is not None and self.snapshot_stale:
+            self.anomaly_monitor.check(self.last_snapshot, stale=True)
         self.last_snapshot = snapshot.hardware
         self.resources = snapshot.resources
         self._snapshot_error = False
@@ -904,24 +908,6 @@ class Dashboard(Gtk.ScrolledWindow):
                 card.get_parent().set_focusable(False)
                 self.preset_cards[preset.key] = card
             self._update_control_card(self.preset_cards[preset.key], title, status, action_text, desc, language=self.settings.language)
-
-        for profile in tuple(self.profile_cards):
-            if profile not in state.profile.choices:
-                card = self.profile_cards.pop(profile)
-                self.profile_box.remove(card.get_parent())
-        for profile in state.profile.choices:
-            status = self._profile_status(state, profile, profile == state.profile.current, transport_reasons=transport_reasons)
-            profile_title = self._profile_label(profile)
-            action_text = "Áp dụng profile" if self.settings.language == "vi" else "Apply Profile"
-            if profile not in self.profile_cards:
-                button = Gtk.ToggleButton()
-                card = self._control_card(profile_title, "", button)
-                button.connect("clicked", self._request_profile, profile)
-                self.profile_box.insert(card, -1)
-                card.get_parent().set_focusable(False)
-                self.profile_cards[profile] = card
-            self._update_control_card(self.profile_cards[profile], profile_title, status, action_text, language=self.settings.language)
-        self.profile_empty.set_visible(not bool(state.profile.choices))
 
         fan_entries = []
         if state.awcc_fans:
@@ -1564,8 +1550,6 @@ class Dashboard(Gtk.ScrolledWindow):
             self.gpu_usage_card.set_title(t("overview.card_gpu_usage", lang))
         if hasattr(self, "ram_card"):
             self.ram_card.set_title(t("overview.card_ram", lang))
-        if hasattr(self, "profile_empty"):
-            self.profile_empty.set_text(t("modes.firmware_empty", lang))
 
         if hasattr(self, "max_speed_button"):
             self.max_speed_button.set_tooltip_text(t("fans.max_speed_tooltip", lang))
@@ -1583,8 +1567,6 @@ class Dashboard(Gtk.ScrolledWindow):
             self.fan_gauges.language = lang
         if hasattr(self, "fan_empty"):
             self.fan_empty.set_text(t("fans.empty", lang))
-        if hasattr(self, "profile_toggle"):
-            self.profile_toggle.set_label(t("modes.advanced_toggle", lang))
 
         if hasattr(self, "window_title_widget") and self.window_title_widget:
             self.window_title_widget.set_subtitle(t("window.subtitle", lang))

@@ -52,7 +52,7 @@ def main() -> int:
     from gi.repository import Adw
     Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_LIGHT if args.light else Adw.ColorScheme.FORCE_DARK)
     if args.expanded:
-        fixture.dashboard.profile_toggle.set_active(True)
+        fixture.dashboard.fan_toggle.set_active(True)
     provider = Gtk.CssProvider()
     provider.load_from_data(CSS)
     Gtk.StyleContext.add_provider_for_display(
@@ -86,7 +86,6 @@ def main() -> int:
                 ("preset", fixture.dashboard.preset_box),
                 ("sensors", fixture.dashboard.metrics),
                 ("fans", fixture.dashboard.fan_list),
-                ("profiles", fixture.dashboard.profile_box),
                 ("safety", fixture.dashboard.control_group),
                 ("settings", fixture.dashboard.settings_group),
             ):

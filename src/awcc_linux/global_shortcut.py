@@ -103,6 +103,9 @@ class GlobalShortcut:
         return GLib.SOURCE_REMOVE
 
     def _key(self, kind, code, timestamp):
+        if kind == 34:  # X11 MappingNotify
+            self._sync_keymap()
+            return
         if kind == 2 and self.connection:
             self._sync_keymap()
         if code not in self.grabbed:

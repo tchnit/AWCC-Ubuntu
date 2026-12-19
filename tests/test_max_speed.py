@@ -144,6 +144,32 @@ class MaxSpeedTests(unittest.TestCase):
         self.assertEqual(err.exception.written, (1,))
         self.assertEqual((self.hwmon / "pwm2").read_text(), "old\n")
 
+    def test_hold_deadline_reaches_second_batch_between_channels(self):
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(os.close, read_fd)
+        self.addCleanup(os.close, write_fd)
+        now = [0.0]
+        writes = []
+
+        def write_channel(fd, data):
+            writes.append(Path(os.readlink(f"/proc/self/fd/{fd}")).name)
+            if len(writes) == 5:
+                now[0] = 5.0
+            return len(data)
+
+        def wait(_read, _write, _errors, timeout):
+            now[0] += timeout
+            return [], [], []
+
+        with patch.object(max_speed.time, "monotonic", side_effect=lambda: now[0]), \
+                patch.object(max_speed.select, "select", side_effect=wait), \
+                patch.object(max_speed.os, "write", side_effect=write_channel):
+            with self.assertRaises(max_speed.MaxSpeedError) as err:
+                max_speed.run_hold(self.root, interval=3, max_seconds=5, stop_fd=read_fd,
+                                   emit=lambda *_args, **_kwargs: None)
+        self.assertEqual(writes, ["pwm1", "pwm2", "pwm3", "pwm4", "pwm1"])
+        self.assertEqual(err.exception.written, (1,))
+
     def test_cli_requires_root_exact_command_and_reports_partial_ack(self):
         with patch.object(max_speed, "request_once") as write:
             self.assertEqual(max_speed.main([]), 64)

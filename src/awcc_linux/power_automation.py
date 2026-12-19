@@ -7,7 +7,7 @@ import time
 from typing import Callable
 
 
-AC_PROFILE_OPTIONS = ("balanced", "performance", "quiet")
+AC_PROFILE_OPTIONS = ("quiet", "balanced", "performance")
 BATTERY_PROFILE_OPTIONS = ("low-power", "quiet", "balanced")
 
 

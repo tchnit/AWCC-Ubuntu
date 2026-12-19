@@ -2389,3 +2389,28 @@ Observed an active max-hold process. The mode cards used the profile-switching m
 - Full no-write test suite đạt **713/713** trong **39.857s**, `git diff --check` sạch, không có Gtk warning.
 - Chạy `./tools/install-desktop.sh` theo xác nhận của người dùng (wheel SHA-256 `bc27664fe09275413b504aa7e4fdc04d107cef99618fa9a674eac8fafeb84c45`, không đụng root helper).
 - Kiểm tra chỉ-đọc từ venv đã cài: `led_page.py` và `i18n.py` khớp SHA-256 100% với mã nguồn, `ProfileClient.available == True`, `MaxSpeedClient`/`LedControlClient` sẵn sàng, `fan-control-verified.json` vẫn vắng mặt và cổng production quạt vẫn đóng. Giữ nguyên phiên AWCC (`PID 401183`) và `max-hold` (`PID 401309`) đang chạy.
+
+## 2026-12-19 — Kiểm tra và hoàn thiện 12 mục audit
+
+- Kiểm tra lại các nhánh ưu tiên bằng fixture, gồm khôi phục quạt khi hết dung lượng, xử lý LED ngoài luồng giao diện và phạm vi tệp của bộ cài profile helper. Test bộ cài đối chiếu SHA-256 của bốn helper ngoài phạm vi trong thư mục tạm. Test desktop đối chiếu danh sách tệp của wheel và bản cài mô phỏng.
+- Bổ sung test MaxSpeed hết hạn giữa hai kênh ở lượt ghi thứ hai. Sửa trạng thái LED khi bàn phím đã được xác nhận nhưng thân máy lỗi sau một lần áp dụng toàn bộ thành công.
+- Ngắt chuỗi cảnh báo nhiệt khi mẫu cũ hết hạn trước khi nhận mẫu mới. Đăng ký lại phím tắt ngay khi nhận MappingNotify trên X11. Bổ sung hồi quy cho cả hai trường hợp.
+- Hai test GTK kiểm tra bộ nhớ đệm biểu đồ và cách xuống dòng của thẻ dùng kích thước cấp phát tường minh để kiểm tra bố cục độc lập với thời điểm trình quản lý cửa sổ hiển thị khung đầu tiên.
+- Lượt no-write cuối đạt 715/715 trong 113,539 giây. Giữ nguyên helper và gate quạt production, không ghi phần cứng.
+
+
+## 2026-12-19 — Thêm chế độ Tiết kiệm, gỡ mục hồ sơ nhiệt nâng cao và cài lại desktop
+
+- Bổ sung chế độ `low-power` (**Tiết kiệm** / **Battery Saver**) vào `PRESETS` (`src/awcc_linux/presets.py`, `ui.py`, `i18n.py`, `ui_modes.py`), đặt `max_children_per_line(5)` và `max_width_chars(18)` để 5 thẻ chế độ nằm gọn 1 hàng ở cửa sổ mặc định.
+- Gỡ mục `Tất cả hồ sơ nhiệt · tùy chọn nâng cao` (`profile_toggle`, `profile_revealer`, `profile_box`, `profile_cards`, `profile_empty`) khỏi giao diện tab Modes (`ui_modes.py`, `ui.py`) và bổ sung kiểm tra `profile not in state.profile.choices` trong `_profile_status()` để khóa thẻ kèm lý do khi firmware không công bố chế độ.
+- Cập nhật `docs/assets/modes.png` và thêm test hồi quy trong `tests/test_settings.py`, `tests/test_ui_controls.py` (**717/717 passed**, `git diff --check` sạch).
+- Theo xác nhận của người dùng (`cài đặt`), chạy `./tools/install-desktop.sh` cài wheel `0.1.2+fanraw255.2` (SHA-256 `776309a3c5ef8daf98aac82d611f57b6d3c856c1e9124313f69cf319962cda7c`) vào `~/.local/share/alienware-control-center/venv` (không đụng root helper).
+- Kiểm tra chỉ-đọc từ venv đã cài: `mismatches: []`, `presets: ['auto', 'low-power', 'quiet', 'balanced', 'performance']`, `ProfileClient.available == True`, `MaxSpeedClient`/`LedControlClient("keyboard"|"chassis")` sẵn sàng; `fan-control-verified.json` vẫn vắng mặt và cổng production quạt vẫn đóng. Giữ nguyên tiến trình AWCC cũ (`PID 33522`) đang chạy.
+
+
+## 2026-12-19 — Sắp xếp chế độ từ yếu đến mạnh và cài lại desktop
+
+- Sắp xếp thứ tự chế độ từ yếu đến mạnh: `PRESETS` (`low-power` → `quiet` → `balanced` → `performance` → `auto`) trong `src/awcc_linux/presets.py` và `AC_PROFILE_OPTIONS` (`quiet` → `balanced` → `performance`) trong `src/awcc_linux/power_automation.py`; cập nhật `docs/assets/modes.png` và test trong `tests/test_settings.py`.
+- Full no-write suite đạt **717/717** trong **103.219s**, `git diff --check` sạch.
+- Theo xác nhận của người dùng (`cài và push`), chạy `./tools/install-desktop.sh` cài wheel `0.1.2+fanraw255.2` (SHA-256 `1001c3ac83863ea83f185c19910bcd6f883f18303da9a0deb645d1dbf6c662a8`, không đụng root helper).
+- Kiểm tra chỉ-đọc từ venv đã cài: `mismatches: []`, `presets: ['low-power', 'quiet', 'balanced', 'performance', 'auto']`, `AC_PROFILE_OPTIONS: ('quiet', 'balanced', 'performance')`, `ProfileClient.available == True`, `MaxSpeedClient`/`LedControlClient` sẵn sàng; cổng production quạt vẫn đóng.

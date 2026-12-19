@@ -211,10 +211,12 @@ raise SystemExit(f"unexpected python args: {{args!r}}")
             self.assertTrue(captured_whl.is_file())
             with zipfile.ZipFile(captured_whl) as archive:
                 names = set(archive.namelist())
-            self.assertIn("awcc_linux/__init__.py", names)
-            self.assertIn("awcc_linux/application.py", names)
-            self.assertIn("awcc_linux/icons/hicolor/scalable/apps/io.github.awcclinux.ControlCenter.svg", names)
-            self.assertIn("awcc_linux/icons/hicolor/scalable/apps/alienware-emblem-symbolic.svg", names)
+            expected_files = {
+                path.relative_to(project / "src").as_posix()
+                for path in (project / "src/awcc_linux").rglob("*")
+                if path.is_file() and "__pycache__" not in path.parts
+            }
+            self.assertEqual({name for name in names if name.startswith("awcc_linux/")}, expected_files)
             self.assertTrue(any(name.endswith(".dist-info/LICENSE") for name in names))
             self.assertNotIn("awcc_linux/curve_runtime.py", names)
             self.assertNotIn("awcc_linux/fan_curves.py", names)

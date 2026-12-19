@@ -13,16 +13,10 @@ class Preset:
 
 PRESETS = (
     Preset(
-        "auto",
-        "Auto",
-        "Giữ lựa chọn hiện tại của hệ thống.",
-        None,
-    ),
-    Preset(
-        "balanced",
-        "Balanced",
-        "Dùng hằng ngày, cân bằng hiệu năng và tiếng quạt.",
-        "balanced",
+        "low-power",
+        "Tiết kiệm",
+        "Tiết kiệm pin, giảm điện năng và giữ máy mát mẻ.",
+        "low-power",
     ),
     Preset(
         "quiet",
@@ -31,10 +25,22 @@ PRESETS = (
         "quiet",
     ),
     Preset(
+        "balanced",
+        "Balanced",
+        "Dùng hằng ngày, cân bằng hiệu năng và tiếng quạt.",
+        "balanced",
+    ),
+    Preset(
         "performance",
         "Performance",
         "Ưu tiên hiệu năng cho công việc nặng.",
         "performance",
+    ),
+    Preset(
+        "auto",
+        "Auto",
+        "Giữ lựa chọn hiện tại của hệ thống.",
+        None,
     ),
 )
 

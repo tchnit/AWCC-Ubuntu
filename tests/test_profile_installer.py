@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 import subprocess
 import tempfile
@@ -23,13 +24,17 @@ class ProfileInstallerRollbackTests(unittest.TestCase):
             from awcc_linux.helper_integrity import HELPER_MODULES
             for name in HELPER_MODULES:
                 (module_dir / name).write_text("new module")
-            (module_dir / "unrelated.py").write_text("must not install")
+            unrelated = ("fan_helper.py", "led_helper.py", "keyboard_led_helper.py", "max_speed.py")
+            for name in unrelated:
+                (module_dir / name).write_text(f"new {name}")
+                (install_dir / name).write_text(f"installed {name}")
+            untouched = {name: hashlib.sha256((install_dir / name).read_bytes()).digest() for name in unrelated}
+            (module_dir / "new_unrelated.py").write_text("must not install")
             (module_dir / "profile_policy.py").write_text("new file")
             (data_dir / "awcc-profile-helper").write_text("new wrapper")
             policy_name = "io.github.awcclinux.ControlCenter.policy"
             (data_dir / policy_name).write_text("new policy")
             (install_dir / "profile_helper.py").write_text("old module")
-            (install_dir / "unrelated.py").write_text("untouched")
             (exec_dir / "awcc-profile-helper").write_text("old wrapper")
             (policy_dir / policy_name).write_text("old policy")
             (root / "lib/awcc/fan-control-verified.json").write_text("unchanged")
@@ -47,16 +52,20 @@ class ProfileInstallerRollbackTests(unittest.TestCase):
             if failure == "install":
                 script = script.replace('install -m 0755 "$PROJECT_DIR/data/awcc-profile-helper" "$WRAPPER"', 'false')
             result = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=10)
+            self.assertEqual({name: hashlib.sha256((install_dir / name).read_bytes()).digest()
+                              for name in unrelated}, untouched)
+            self.assertFalse((install_dir / "new_unrelated.py").exists())
             if failure is None:
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual((install_dir / "profile_helper.py").read_text(), "new module")
-                self.assertEqual((install_dir / "unrelated.py").read_bytes(), b"untouched")
+                self.assertEqual({f.name for f in install_dir.iterdir()}, set(HELPER_MODULES) | set(unrelated))
+                for name in HELPER_MODULES:
+                    self.assertEqual((install_dir / name).read_bytes(), (module_dir / name).read_bytes())
                 return
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("previous files restored", result.stderr)
             self.assertEqual((install_dir / "profile_helper.py").read_text(), "old module")
             self.assertFalse((install_dir / "profile_policy.py").exists())
-            self.assertEqual((install_dir / "unrelated.py").read_text(), "untouched")
             self.assertEqual((exec_dir / "awcc-profile-helper").read_text(), "old wrapper")
             self.assertEqual((policy_dir / policy_name).read_text(), "old policy")
             self.assertEqual((root / "lib/awcc/fan-control-verified.json").read_text(), "unchanged")

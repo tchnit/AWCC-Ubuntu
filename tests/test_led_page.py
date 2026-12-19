@@ -1038,10 +1038,21 @@ class LedPageTests(unittest.TestCase):
         client._chassis_static = {}
         store = LedAppliedStore(Path(self.temp.name) / "partial.json")
         page = LedPage(self.store, led_client=client, applied_store=store)
+        # Start from a fully confirmed baseline. A subsequent chassis write
+        # failure invalidates those earlier chassis confirmations.
+        store.begin_write()
+        page._pending_applied_snapshot = page._capture_applied_snapshot()
+        page._pending_applied_snapshot["region"] = "all"
+        page._hardware_finished(ClientResult(True, "all applied"))
         store.begin_write()
         page._pending_applied_snapshot = page._capture_applied_snapshot()
         page._pending_applied_snapshot["region"] = "all"
         page._hardware_finished(ClientResult(False, "chassis failed", applied_regions=("keyboard",)))
+        buf = page.ram_hex_view.get_buffer()
+        text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        self.assertIn("API-v5 RAM · đã áp dụng", text)
+        for region in ("power", "lid", "stadium"):
+            self.assertIn(f"{region}: chưa xác nhận", text)
         self.assertEqual(store.load()["applied_regions"], ["keyboard"])
         self.assertTrue(store.restore_blocked())
         self.assertEqual(restore_saved_led(store=store, client=Mock()), 1)

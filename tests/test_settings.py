@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from awcc_linux.presets import PRESETS_BY_KEY
+from awcc_linux.power_automation import AC_PROFILE_OPTIONS, BATTERY_PROFILE_OPTIONS
+from awcc_linux.presets import PRESETS, PRESETS_BY_KEY
 from awcc_linux.settings import AppSettings, SettingsStore
 
 
@@ -114,12 +115,20 @@ class SettingsStoreTests(unittest.TestCase):
 class PresetTests(unittest.TestCase):
     def test_only_verified_profile_targets_are_exposed(self) -> None:
         self.assertEqual(
-            set(PRESETS_BY_KEY), {"auto", "balanced", "quiet", "performance"}
+            tuple(preset.key for preset in PRESETS),
+            ("low-power", "quiet", "balanced", "performance", "auto"),
         )
-        self.assertIsNone(PRESETS_BY_KEY["auto"].profile)
-        self.assertEqual(PRESETS_BY_KEY["balanced"].profile, "balanced")
+        self.assertEqual(
+            set(PRESETS_BY_KEY),
+            {"auto", "low-power", "quiet", "balanced", "performance"},
+        )
+        self.assertEqual(PRESETS_BY_KEY["low-power"].profile, "low-power")
         self.assertEqual(PRESETS_BY_KEY["quiet"].profile, "quiet")
+        self.assertEqual(PRESETS_BY_KEY["balanced"].profile, "balanced")
         self.assertEqual(PRESETS_BY_KEY["performance"].profile, "performance")
+        self.assertIsNone(PRESETS_BY_KEY["auto"].profile)
+        self.assertEqual(AC_PROFILE_OPTIONS, ("quiet", "balanced", "performance"))
+        self.assertEqual(BATTERY_PROFILE_OPTIONS, ("low-power", "quiet", "balanced"))
 
 
 if __name__ == "__main__":

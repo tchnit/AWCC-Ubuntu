@@ -17,6 +17,7 @@ from .i18n import t, t_message
 from .led_animations import build_spatial_coordinates, compute_anim_frame, hsv_to_hex, lfx_wheel
 from .led_control import LedControlClient, encode_ram_hex_dump
 from .led_draft import (
+    APPLIED_REGIONS,
     BABC_KEY_IDS,
     LedAppliedStore,
     LedDraftStore,
@@ -1160,6 +1161,8 @@ class LedPage(Gtk.Box):
         previous = self._last_applied_state
         applied_regions = set(previous.get("applied_regions", ())) if previous else set()
         changed_regions = set(snapshot.get("applied_regions", ("keyboard", "power", "lid", "stadium") if region == "all" else (region,)))
+        # The unacknowledged chassis step may have partially changed its zones.
+        applied_regions.difference_update(snapshot.get("unconfirmed_regions", ()))
         applied_regions.update(changed_regions)
         if changed_regions != {"keyboard", "power", "lid", "stadium"}:
             zones = dict(previous["zones"]) if previous else dict(snapshot["zones"])
@@ -1350,6 +1353,8 @@ class LedPage(Gtk.Box):
         if snapshot is not None and (result.ok or partial):
             if partial and not result.ok:
                 snapshot["applied_regions"] = partial
+                if snapshot.get("region") == "all":
+                    snapshot["unconfirmed_regions"] = set(APPLIED_REGIONS) - set(partial)
             saved = self._persist_applied_state(snapshot)
             changed = set(snapshot.get("applied_regions", ("keyboard", "power", "lid", "stadium") if snapshot.get("region") == "all" else (snapshot.get("region"),)))
             complete = changed == {"keyboard", "power", "lid", "stadium"}

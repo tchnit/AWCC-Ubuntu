@@ -38,36 +38,7 @@ def build_modes_page(dashboard) -> Gtk.Box:
     dashboard.preset_box.set_column_spacing(10)
     dashboard.preset_box.set_row_spacing(10)
     dashboard.preset_box.set_min_children_per_line(1)
-    dashboard.preset_box.set_max_children_per_line(4)
+    dashboard.preset_box.set_max_children_per_line(5)
     dashboard.preset_box.set_homogeneous(True)
     modes.append(dashboard.preset_box)
-
-    profile_options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-    dashboard.profile_toggle = Gtk.ToggleButton(label=t("modes.advanced_toggle", lang))
-    dashboard.profile_toggle.get_child().set_wrap(True)
-    dashboard.profile_toggle.get_child().set_xalign(0)
-    dashboard.profile_toggle.add_css_class("advanced-toggle")
-    dashboard.profile_toggle.update_state([Gtk.AccessibleState.EXPANDED], [0])
-    modes.append(dashboard.profile_toggle)
-
-    dashboard.profile_revealer = Gtk.Revealer()
-    dashboard.profile_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
-    dashboard.profile_revealer.set_child(profile_options)
-    dashboard.profile_toggle.connect("toggled", dashboard._profile_details_toggled)
-    modes.append(dashboard.profile_revealer)
-
-    dashboard.profile_box = ActionFlowBox()
-    dashboard.profile_box.set_selection_mode(Gtk.SelectionMode.NONE)
-    dashboard.profile_box.set_column_spacing(10)
-    dashboard.profile_box.set_row_spacing(10)
-    dashboard.profile_box.set_min_children_per_line(1)
-    dashboard.profile_box.set_max_children_per_line(3)
-    dashboard.profile_box.set_homogeneous(True)
-    profile_options.append(dashboard.profile_box)
-
-    dashboard.profile_empty = Gtk.Label(
-        label=t("modes.firmware_empty", lang), xalign=0, wrap=True
-    )
-    dashboard.profile_empty.add_css_class("empty-state")
-    profile_options.append(dashboard.profile_empty)
     return modes
